@@ -4,9 +4,10 @@ import { HealthController } from './health.controller';
 import { PrismaModule } from './prisma/prisma.module';
 import { RegistrosModule } from './registros/registros.module';
 import { IntegracionModule } from './integracion/integracion.module';
+import { AuditoriaModule } from './auditoria/auditoria.module';
 
 @Module({
-  imports: [ConfigModule.forRoot({ isGlobal: true }), PrismaModule, RegistrosModule, IntegracionModule],
+  imports: [ConfigModule.forRoot({ isGlobal: true }), PrismaModule, RegistrosModule, IntegracionModule, AuditoriaModule],
   controllers: [HealthController],
 })
 export class AppModule {}

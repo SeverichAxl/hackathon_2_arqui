@@ -17,7 +17,20 @@ model Registro {
   categoria   String   @default("General")
   monto       Decimal  @default(0) @db.Decimal(12, 2)
   fecha       DateTime @default(now())
+  metadata    Json?
   activo      Boolean  @default(true)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+}
+
+// Modelo inmutable para MVP 4 (Auditoría estatal / regulatoria / trazabilidad inmutable)
+model Auditoria {
+  id              Int      @id @default(autoincrement())
+  entidad         String   // Ej: "Calificacion", "HistoriaClinica", "ReEnrutamiento", "Tarifa"
+  registroId      String?  // Identificador o código del registro auditado
+  accion          String   // "CREACION" | "ACTUALIZACION" | "ANOMALIA" | "CAMBIO_TARIFA" | "RE_ENRUTAMIENTO"
+  usuario         String   @default("sistema") // Usuario, médico, operador o sistema responsable
+  detalles        Json?    // Snapshot completo inmutable del estado o cambio
+  hashIntegridad  String?  // Hash SHA-256 o firma que garantiza la no alteración del registro
+  createdAt       DateTime @default(now()) // Timestamp inmutable
 }

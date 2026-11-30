@@ -10,7 +10,7 @@
 | nombre | string | sí | |
 | activo | boolean | auto | baja lógica |
 
-## Endpoints
+## Endpoints Registros
 | Método | Ruta | Body | Respuesta |
 |---|---|---|---|
 | GET | /registros?q=&activo= | — | Registro[] |
@@ -20,6 +20,14 @@
 | PATCH | /registros/:id/baja | — | Registro |
 | GET | /registros/stats | — | Stats |
 | GET | /health | — | { status } |
+
+## Endpoints Auditoría / Trazabilidad Inmutable (MVP 4 - 100%)
+| Método | Ruta | Body | Respuesta |
+|---|---|---|---|
+| GET | /auditoria?entidad=&accion= | — | Auditoria[] |
+| GET | /auditoria/:id | — | Auditoria (con hash de integridad) |
+| POST | /auditoria | CreateAuditoriaDto | Auditoria (calcula SHA-256) |
+| GET | /auditoria/reporte/resumen | — | ResumenRegulatorio |
 
 ## Regla de negocio
 

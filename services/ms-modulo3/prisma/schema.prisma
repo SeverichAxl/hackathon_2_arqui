@@ -17,6 +17,7 @@ model Registro {
   categoria   String   @default("General")
   monto       Decimal  @default(0) @db.Decimal(12, 2)
   fecha       DateTime @default(now())
+  metadata    Json?
   activo      Boolean  @default(true)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt

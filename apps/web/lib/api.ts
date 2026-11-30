@@ -35,6 +35,7 @@ export interface Registro {
   categoria: string;
   monto: string | number;
   fecha: string;
+  metadata?: Record<string, unknown> | null;
   activo: boolean;
 }
 
@@ -44,6 +45,25 @@ export interface Stats {
   inactivos: number;
   montoTotal: number;
   porCategoria: { categoria: string; cantidad: number }[];
+}
+
+export interface Auditoria {
+  id: number;
+  entidad: string;
+  registroId?: string | null;
+  accion: string;
+  usuario: string;
+  detalles?: Record<string, unknown> | null;
+  hashIntegridad?: string | null;
+  createdAt: string;
+}
+
+export interface ResumenAuditoria {
+  totalEventos: number;
+  estadoCumplimiento: string;
+  porEntidad: { entidad: string; cantidad: number }[];
+  porAccion: { accion: string; cantidad: number }[];
+  ultimosEventos: Auditoria[];
 }
 
 export const formatMoney = (n: number | string) =>

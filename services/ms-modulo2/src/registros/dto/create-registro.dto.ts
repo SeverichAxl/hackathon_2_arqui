@@ -34,4 +34,8 @@ export class CreateRegistroDto {
   @IsOptional()
   @IsDateString()
   fecha?: string;
+
+  @ApiPropertyOptional({ example: { origen: 'IoT/GPS/Sensor', infoAdicional: 'Datos no estructurados' } })
+  @IsOptional()
+  metadata?: Record<string, any>;
 }
