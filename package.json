@@ -1,0 +1,9 @@
+{
+  "name": "2do-hackathon",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Kata de arquitectura de microservicios - 2do Hackathon",
+  "scripts": {
+    "smoke": "node scripts/smoke/run.js"
+  }
+}
