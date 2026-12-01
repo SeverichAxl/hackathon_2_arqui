@@ -34,14 +34,14 @@ db_modulo1    db_modulo2     db_modulo3     db_modulo4      (PostgreSQL 16 en Do
 ## Estructura y dueños
 | Carpeta | Dueño | Notas |
 |---|---|---|
-| `apps/web/` | Luciana (m1, m2, Dashboard) · Axl (m3, m4, layout) | ver `apps/web/AGENTS.md` |
+| `apps/web/` | **Solo Luciana y Axl.** Luciana: m1, m2, Dashboard (pantalla de inicio), login si aplica · Axl: setup del front, paleta/tema, identidad visual, layout, m3, m4 (y m5/m6) | ver `apps/web/AGENTS.md` |
 | `services/ms-modulo1/` | Jean | entidad central |
 | `services/ms-modulo2/` | Laura | |
 | `services/ms-modulo3/` | Elias | |
 | `services/ms-modulo4/` | Jean (Laura apoya) | |
 | `services/ms-template/` | — | **referencia, no modificar** |
-| `contracts/moduloX.md` | dueño del servicio | contrato de API; congelado al minuto 25 |
-| `docker-compose.yml`, `docker/`, `apps/web/lib/modules.ts`, `apps/web/next.config.ts`, layout | **solo Axl** | archivos compartidos |
+| `contracts/moduloX.md` | **Axl** (arquitecto) | contratos de API de todos los módulos; congelados al minuto 20 |
+| `docker-compose.yml`, `docker/`, `apps/web/lib/modules.ts`, `apps/web/next.config.ts`, `apps/web/app/globals.css`, favicon, layout | **solo Axl** | archivos compartidos |
 
 ## Comandos
 ```powershell
@@ -57,7 +57,7 @@ npm run build                              # verificar que compila
 ## Reglas para el asistente de IA
 1. **Trabaja solo en la carpeta del dueño** que te está usando. No edites archivos de otras carpetas ni los compartidos (tabla de arriba).
 2. **No instales dependencias nuevas** (`npm install <paquete>`) sin que el usuario lo confirme: el `package-lock.json` causa conflictos.
-3. **Respeta el contrato** de `contracts/moduloX.md`. Si hace falta cambiarlo, dilo para que el equipo lo acuerde.
+3. **Respeta el contrato** de `contracts/moduloX.md`. Si hace falta cambiarlo, dilo para que Axl (dueño de los contratos) lo acuerde con el equipo.
 4. **No hagas commits, push ni merges** salvo que el usuario lo pida. Solo Axl mergea a `main`; cada uno trabaja en su rama `feat/...`.
 5. Reglas de negocio **en el backend** (servicio NestJS), nunca solo en el front.
 6. Baja **lógica** (`activo = false`), nunca borrado físico.

@@ -16,9 +16,15 @@ Next.js 15 (App Router) · React 19 · TypeScript · Tailwind v4 · shadcn/ui (e
 |---|---|---|
 | `lib/modules.ts` | **Axl** | ÚNICO lugar con nombre del sistema, títulos, entidades e iconos de cada módulo |
 | `app/layout.tsx`, `components/layout/*`, `next.config.ts` | **Axl** | layout, sidebar, header, gateway |
-| `app/page.tsx` | Luciana | Dashboard (KPIs de `GET /api/m1/registros/stats` + gráfico) |
+| `app/globals.css` | **Axl** | paleta de colores y tema (variables, tipografía, modo oscuro). Se define una vez antes de 0:45; nadie pone colores sueltos en pantallas |
+| `app/favicon.ico`, logo y nombre en header | **Axl** | identidad visual |
+| Setup inicial del front (`npm install`, compila, rutas base) | **Axl** | antes de la hackathon / 0:15–0:30 |
+| `app/page.tsx` | Luciana | **Pantalla de inicio** = Dashboard (KPIs de `GET /api/m1/registros/stats` + gráfico) |
+| `app/login/` | Luciana | login / selección de rol, solo si el kata lo pide (ligado a m1) |
 | `app/modulo1/`, `app/modulo2/` | Luciana | pantallas de módulos 1 y 2 |
-| `app/modulo3/`, `app/modulo4/` | Axl | pantallas de módulos 3 y 4 (m3 trae ejemplo de documento imprimible) |
+| `app/modulo3/`, `app/modulo4/` (y `modulo5/6` si existen) | Axl | pantallas de módulos 3 y 4 (m3 trae ejemplo de documento imprimible) |
+
+> El frontend lo hacen **solo Luciana y Axl**; el backend es de Jean, Laura y Elias.
 | `components/shared/*` | compartido (avisar antes de cambiar) | `RegistrosCrud`, `RegistroFormDialog`, `ConfirmDialog`, `KpiCard`, `StatusBadge`, `PageHeader`, `EmptyState`, `PrintableDocument` + `renderTemplate` |
 | `components/ui/*` | — | componentes shadcn: no modificar |
 
