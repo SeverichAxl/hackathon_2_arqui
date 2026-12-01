@@ -1,22 +1,26 @@
-# AGENTS.md – ms-modulo2
+# AGENTS.md – ms-modulo2 · **ms-transporte**
 
-**Dueño:** Laura · **Rol:** Dev Backend
-**Puerto:** `3002` · **BD:** `db_modulo2` (Postgres en Docker, host `5433`) · **Gateway del front:** `/api/m2`
-**Contrato:** [`contracts/modulo2.md`](../../contracts/modulo2.md)
+**Dueño:** Elias · **Rol:** Dev Backend · **MVP 1 (60%) – Inciso II · MVP 2 (70%) – Inciso IV**
+**Puerto:** `3002` · **BD:** `db_modulo2` · **time-series**: tabla `PosicionGPS` indexada por `(vehiculoId, ts)` (hypertable TimescaleDB si Axl activa esa imagen; si no, Postgres con índice temporal).
+**Gateway del front:** `/api/m2` · **Contrato:** [`contracts/modulo2.md`](../../contracts/modulo2.md) (lo escribe Axl)
 
-## Qué es este servicio
-Módulo con **regla de negocio** (condición/validación). Consulta datos de la entidad central en ms-modulo1 vía `src/integracion/modulo1.client.ts`.
+## Qué es este servicio (kata UrbanFlow)
+**Rastreo en tiempo real** de buses y metros (posición GPS → llegadas a cada parada) y **control de semáforos inteligentes** con prioridad.
 
-## Estructura
-```
-prisma/schema.prisma        ← modelo de datos (renombrar `Registro` a la entidad real)
-prisma/seed.ts              ← datos de ejemplo realistas
-src/main.ts                 ← bootstrap, Swagger (/docs), ValidationPipe, CORS
-src/health.controller.ts    ← GET /health
-src/registros/              ← módulo CRUD (controller, service, dto) – base a adaptar
-src/integracion/            ← cliente HTTP a ms-modulo1 (si existe en este servicio)
-.env.example                ← PORT, DATABASE_URL, MS_MODULO1_URL
-```
+## Modelo propuesto (ajustar al contrato)
+`Vehiculo` (código, tipo BUS/METRO, línea, conductor, emergencia, activo) · `PosicionGPS` (vehiculoId, lat, lng, velocidad, ts) · `Llegada` (vehiculoId, paradaCodigo, horaProgramada, horaReal, retrasoMin) · `Semaforo` (código, intersección, estado) · `ComandoSemaforo` (semaforoId, motivo BUS_RETRASADO/EMERGENCIA, payload, bytes, ts)
+
+## Endpoints propuestos
+`GET/POST /vehiculos` · **`POST /telemetria/posiciones`** (ingesta) · `GET /vehiculos/:id/ultima-posicion` · `GET /paradas/:codigo/llegadas` · `GET /semaforos` · **`POST /semaforos/prioridad`** · `GET /semaforos/comandos` · `GET /stats`
+
+## Regla de negocio (en el backend)
+Si `retrasoMin > 5` → publicar `bus.retraso` y generar comando de prioridad al semáforo. Vehículo de emergencia → prioridad inmediata. **Mensaje NTCIP ≤ 256 bytes**: validar `Buffer.byteLength(payload) <= 256` o rechazar con `BadRequestException`.
+
+## Eventos (Kafka / Redpanda)
+Publica `bus.retraso`, `semaforo.comando`. Consume `bus.reenrutado` (actualiza la ruta del vehículo).
+
+Tópicos del sistema: `bus.retraso`, `semaforo.comando`, `bus.reenrutado`, `tarifa.cambiada`, `pago.realizado`, `notificacion.enviada`.
+Si Kafka no está operativo a las 19:15 → **Plan B**: el productor hace `POST /eventos` por HTTP al consumidor (mismo formato de mensaje) y el ADR lo documenta.
 
 ## Comandos
 ```powershell
@@ -24,35 +28,32 @@ Copy-Item .env.example .env
 npm install
 npm run db:setup      # prisma db push + seed
 npm run start:dev     # http://localhost:3002  ·  Swagger: /docs
-npx prisma studio     # ver/editar datos
+npx prisma studio
 ```
 
-## Notas específicas
-- La regla de negocio va en el service y responde con error claro (`BadRequestException` con mensaje en español) para que el front lo muestre.
-
 ## Reglas para el asistente de IA
-- Lee también el [`AGENTS.md` raíz](../../AGENTS.md) (arquitectura y reglas generales).
+- Lee también el [`AGENTS.md` raíz](../../AGENTS.md) y el [plan](../../PLAN_HACKATHON.md).
 - **Solo edita archivos dentro de esta carpeta.** Nada de `apps/web`, otros servicios, `docker-compose.yml` ni `services/ms-template`.
-- Respeta `contracts/modulo2.md`; si hay que cambiarlo, avisa al usuario.
-- No instales dependencias nuevas sin confirmación. No hagas commit/push salvo que te lo pidan.
-- Base de datos propia (`db_modulo2`); datos de otros módulos **solo por HTTP**.
-- Validaciones con `class-validator` en los DTOs; errores con excepciones de Nest y mensajes en español.
+- Respeta `contracts/modulo2.md`; si hay que cambiarlo, avisa para que Axl lo acuerde.
+- No instales dependencias nuevas sin confirmación (`kafkajs` lo aprueba el equipo una sola vez, para todos).
+- BD propia; datos de otros servicios **solo por HTTP o eventos**, nunca leyendo otra BD.
+- Validaciones con `class-validator`; errores con excepciones de Nest y mensajes en español.
 - Baja lógica (`activo = false`), nunca borrado físico.
-- Tras cambiar `prisma/schema.prisma`: `npm run db:setup` (y actualizar `prisma/seed.ts` con datos realistas).
-- Verificar antes de terminar: `npm run build` sin errores y el endpoint probado en Swagger (`http://localhost:3002/docs`).
+- Tras cambiar `prisma/schema.prisma`: `npm run db:setup` y seed realista (montos en Bs).
+- Verificar: `npm run build` sin errores y endpoints probados en `http://localhost:3002/docs`.
+- Al hacer el PR, pasar a Elias endpoints + regla para el informe técnico.
 
-## Hitos del plan
-| Minuto | Qué |
+## Hitos (hora real, hackathon 18:30–20:45)
+| Hora | Qué |
 |---|---|
-| 0:10–0:25 | Contrato `modulo2.md` |
-| 0:25–0:35 | Adaptar esqueleto |
-| 0:35–1:05 | Endpoints + regla de negocio → **PR 1:05** |
-| 1:05–1:30 | Apoyo a `ms-modulo4` (solo archivos nuevos) |
+| 18:45–19:00 | Setup, modelos Vehiculo/PosicionGPS/Llegada, seed |
+| 19:00–19:25 | Ingesta GPS + llegadas + evento `bus.retraso` → **PR 19:25** |
+| 19:30–19:55 | Semáforos + regla 256 bytes → **PR 19:55** |
+| 20:00 | → pasa a `ms-modulo6` (auditoría) |
 
-## Mis tareas (completar el día de la hackathon)
-<!-- Laura: escribe aquí tus tareas concretas una vez leído el kata. El asistente debe trabajar sobre esta lista. -->
-- [ ] Entidad:
-- [ ] Campos:
-- [ ] Endpoints:
-- [ ] Regla de negocio:
-- [ ]
+## Mis tareas
+- [ ] Modelo Prisma según contrato
+- [ ] Endpoints y regla de negocio
+- [ ] Eventos publicados / consumidos
+- [ ] `GET /stats` para el Dashboard
+- [ ] Seed realista
