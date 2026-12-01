@@ -8,7 +8,10 @@ import { APP_NAME } from "@/lib/modules";
 
 const geist = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
 
-export const metadata: Metadata = { title: APP_NAME, description: "Sistema basado en microservicios" };
+export const metadata: Metadata = {
+  title: `${APP_NAME} – Movilidad Urbana Inteligente`,
+  description: "Plataforma Inteligente de Movilidad Urbana basada en microservicios y event streaming",
+};
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
