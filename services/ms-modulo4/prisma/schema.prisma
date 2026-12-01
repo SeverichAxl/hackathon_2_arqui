@@ -1,5 +1,5 @@
-// Módulo 4
-// TODO mañana: renombrar el modelo "Registro" a la entidad real del kata.
+// Módulo 4 – ms-movilidad (Scooters, Bicicletas y Carpooling)
+// TODO Laura: adaptar según contracts/modulo4.md (Unidad, Reserva, ReporteDanio)
 generator client {
   provider = "prisma-client-js"
 }
@@ -21,16 +21,4 @@ model Registro {
   activo      Boolean  @default(true)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
-}
-
-// Modelo inmutable para MVP 4 (Auditoría estatal / regulatoria / trazabilidad inmutable)
-model Auditoria {
-  id              Int      @id @default(autoincrement())
-  entidad         String   // Ej: "Calificacion", "HistoriaClinica", "ReEnrutamiento", "Tarifa"
-  registroId      String?  // Identificador o código del registro auditado
-  accion          String   // "CREACION" | "ACTUALIZACION" | "ANOMALIA" | "CAMBIO_TARIFA" | "RE_ENRUTAMIENTO"
-  usuario         String   @default("sistema") // Usuario, médico, operador o sistema responsable
-  detalles        Json?    // Snapshot completo inmutable del estado o cambio
-  hashIntegridad  String?  // Hash SHA-256 o firma que garantiza la no alteración del registro
-  createdAt       DateTime @default(now()) // Timestamp inmutable
 }

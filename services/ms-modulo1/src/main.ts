@@ -9,14 +9,14 @@ async function bootstrap() {
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
 
   const config = new DocumentBuilder()
-    .setTitle('ms-modulo1')
-    .setDescription('Módulo 1 – entidad central')
-    .setVersion('0.1.0')
+    .setTitle('ms-rutas (ms-modulo1)')
+    .setDescription('UrbanFlow – Planificación de rutas multimodales (Grafo + Privacidad)')
+    .setVersion('1.0.0')
     .build();
   SwaggerModule.setup('docs', app, SwaggerModule.createDocument(app, config));
 
   const port = process.env.PORT ?? 3001;
   await app.listen(port);
-  console.log(`ms-modulo1 escuchando en http://localhost:${port} (Swagger: /docs)`);
+  console.log(`ms-rutas (ms-modulo1) escuchando en http://localhost:${port} (Swagger: /docs)`);
 }
 bootstrap();

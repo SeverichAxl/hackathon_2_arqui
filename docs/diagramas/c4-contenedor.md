@@ -1,44 +1,77 @@
-# Diagrama C4 – Nivel 2: Contenedores
+# Diagrama C4 – Nivel 2: Contenedores (**UrbanFlow Technologies**)
 
-> **Responsable:** Elias (Informe técnico / Arquitectura)
-> **Instrucciones:** Renombrar los nombres entre corchetes con las entidades del kata asignado.
+> **Responsable:** Axl (Arquitecto)
+> Muestra los **6 microservicios independientes + API Gateway/Portal + Bus Kafka (Redpanda) + Persistencia Políglota** implementados en el repositorio, alineados con el modelo C4 de referencia.
 
 ```mermaid
 flowchart TB
-    subgraph Cliente["Capa de Presentación"]
-        Browser["🌐 Navegador Web / Cliente<br>[Next.js 15 + React 19 + Tailwind]<br>UI con Dashboard, KPIs, Formularios y Reportes"]
+    subgraph Usuarios["Actores"]
+        U_CIU["Ciudadano / Conductor"]
+        U_OPE["Operador CC / Proveedor"]
+        U_REG["Analista Municipal / Auditor Regulador"]
     end
 
-    subgraph Gateway["Punto de Entrada / API Gateway"]
-        WebGateway["⚡ API Gateway (Next.js Rewrites :3000)<br>Enruta /api/m1..m4 hacia los microservicios"]
+    subgraph CapaWeb["Frontend + API Gateway (Next.js 15 :3000)"]
+        WEB["apps/web: Portal Unificado + Panel de Analitica (KPIs) + BFF Rewrites /api/m1..m6"]
     end
 
-    subgraph Backend["Capa de Microservicios (NestJS 10)"]
-        MS1["📦 ms-modulo1 (:3001)<br>[Entidad Central / Gestión Principal]<br>Prisma ORM + Swagger"]
-        MS2["📦 ms-modulo2 (:3002)<br>[Regla de Negocio / Integración]<br>Prisma ORM + Swagger"]
-        MS3["📦 ms-modulo3 (:3003)<br>[Monitoreo / Eventos / Parámetros]<br>Prisma ORM + Swagger"]
-        MS4["📦 ms-modulo4 (:3004)<br>[Auditoría & Trazabilidad Inmutable]<br>SHA-256 + Prisma ORM + Swagger"]
+    subgraph Microservicios["Capa de Microservicios (NestJS 10)"]
+        M1["ms-modulo1 :3001 (ms-rutas) - Grafo Dijkstra, CO2 y Anonimizacion"]
+        M2["ms-modulo2 :3002 (ms-transporte) - GPS en vivo y Semaforos NTCIP <=256B"]
+        M3["ms-modulo3 :3003 (ms-pagos) - Pago NFC/App/QR y Tarifas Versionadas"]
+        M4["ms-modulo4 :3004 (ms-movilidad) - Scooters, Bicis, Reservas y Danios"]
+        M5["ms-modulo5 :3005 (ms-congestion) - Prediccion 30m, Re-ruta <10s y Alertas"]
+        M6["ms-modulo6 :3006 (ms-auditoria) - Append-Only y Cadena SHA-256"]
     end
 
-    subgraph Datos["Persistencia (Database per Service en Postgres :5433)"]
-        DB1[("🗄️ db_modulo1<br>PostgreSQL 16")]
-        DB2[("🗄️ db_modulo2<br>PostgreSQL 16")]
-        DB3[("🗄️ db_modulo3<br>PostgreSQL 16")]
-        DB4[("🗄️ db_modulo4<br>PostgreSQL 16")]
+    subgraph Streaming["Event Streaming (:9092)"]
+        KAFKA[["Apache Kafka / Redpanda (bus.retraso, semaforo.comando, bus.reenrutado, tarifa.cambiada, pago.realizado, notificacion.enviada)"]]
     end
 
-    Browser -->|HTTP REST / JSON| WebGateway
-    WebGateway -->|/api/m1/*| MS1
-    WebGateway -->|/api/m2/*| MS2
-    WebGateway -->|/api/m3/*| MS3
-    WebGateway -->|/api/m4/*| MS4
+    subgraph Persistencia["Persistencia Poliglota (Database per Service :5433)"]
+        DB1[("db_modulo1: Grafo Nodos/Aristas (Postgres / Neo4j en nube)")]
+        DB2[("db_modulo2: Time-Series (TimescaleDB Hypertable GPS)")]
+        DB3[("db_modulo3: Relacional ACID (PostgreSQL)")]
+        DB4[("db_modulo4: Relacional Flota (PostgreSQL + TTL)")]
+        DB5[("db_modulo5: Relacional SLA y Alertas (PostgreSQL)")]
+        DB6[("db_modulo6: Append-Only Inmutable (PostgreSQL WORM)")]
+    end
 
-    MS1 -->|Lectura / Escritura| DB1
-    MS2 -->|Lectura / Escritura| DB2
-    MS3 -->|Lectura / Escritura| DB3
-    MS4 -->|Lectura / Escritura Inmutable| DB4
+    subgraph Externos["Sistemas Externos"]
+        NTCIP["Red Semaforica NTCIP 4G (<=256 B)"]
+        BANCOS["Entidades Financieras"]
+        S3["AWS S3 Data Lake (10 anios)"]
+    end
 
-    MS2 -.->|REST HTTP síncrono| MS1
-    MS3 -.->|REST HTTP síncrono| MS1
-    MS4 -.->|REST HTTP / Evento| MS1
+    U_CIU --> WEB
+    U_OPE --> WEB
+    U_REG --> WEB
+
+    WEB -->|"/api/m1/*"| M1
+    WEB -->|"/api/m2/*"| M2
+    WEB -->|"/api/m3/*"| M3
+    WEB -->|"/api/m4/*"| M4
+    WEB -->|"/api/m5/*"| M5
+    WEB -->|"/api/m6/*"| M6
+
+    M1 --> DB1
+    M2 --> DB2
+    M3 --> DB3
+    M4 --> DB4
+    M5 --> DB5
+    M6 -->|"Solo INSERT"| DB6
+
+    M2 -->|"Publica bus.retraso, semaforo.comando"| KAFKA
+    M3 -->|"Publica tarifa.cambiada, pago.realizado"| KAFKA
+    M5 -->|"Publica bus.reenrutado, notificacion.enviada"| KAFKA
+
+    KAFKA -->|"Consume bus.retraso"| M5
+    KAFKA -->|"Consume bus.reenrutado"| M2
+    KAFKA -->|"Consume bus.reenrutado, tarifa.cambiada"| M1
+    KAFKA -->|"Consume bus.reenrutado, tarifa.cambiada"| M6
+
+    M5 -.->|"Consulta ruta alterna (<1.5s)"| M1
+    M2 <-->|"Tramas bidireccionales <=256B"| NTCIP
+    M3 <-->|"Liquidacion HTTPS"| BANCOS
+    M5 -.->|"Modelo entrenado con historico"| S3
 ```

@@ -1,0 +1,123 @@
+%% Servicios: signal-service (signal-db, PostgreSQL) y micromobility-service (micromob-db, PostgreSQL + Redis para disponibilidad)
+%% COMANDO_NTCIP.payload_bytes y EVENTO_NTCIP.payload_bytes deben respetar maximo 256 bytes (CHECK en BD)
+%% v2:
+%%  - Integracion bidireccional: EVENTO_NTCIP registra mensajes entrantes (estado, alarmas, ACK, fallas).
+%%  - signal-service decide la prioridad consumiendo posiciones/retrasos y vehiculos de emergencia desde Kafka
+%%    (ya no depende de reroute-service). EMERGENCIA tiene mayor prioridad que BUS_RETRASADO_5MIN.
+%%  - micromobility: se agrega USO_VEHICULO (viaje en scooter/bici) para cobro y CO2; RESERVA admite varios intentos de desbloqueo.
+%%  - Privacidad: VEHICULO_COMPARTIDO.lat/lon en estado EN_USO equivale a la ubicacion del usuario: solo se mantiene la
+%%    ultima posicion (Redis, TTL); no se guarda trayectoria en micromob-db.
+%%  - Carpooling: fuera del alcance de los MVP (ver ADR); el modelo queda extensible via PROVEEDOR_MOVILIDAD.tipo.
+erDiagram
+    INTERSECCION ||--|{ SEMAFORO : "contiene"
+    INTERSECCION ||--o{ SOLICITUD_PRIORIDAD : "recibe"
+    SOLICITUD_PRIORIDAD ||--o{ COMANDO_NTCIP : "genera"
+    SOLICITUD_PRIORIDAD |o--o| SOLICITUD_PRIORIDAD : "reemplazada_por"
+    SEMAFORO ||--o{ COMANDO_NTCIP : "ejecuta"
+    SEMAFORO ||--o{ EVENTO_NTCIP : "reporta"
+    ZONA_ESTACION ||--o{ VEHICULO_COMPARTIDO : "aloja"
+    VEHICULO_COMPARTIDO ||--o{ RESERVA : "reservado_en"
+    RESERVA ||--o{ DESBLOQUEO : "intentos"
+    RESERVA ||--o| USO_VEHICULO : "origina"
+    ZONA_ESTACION |o--o{ USO_VEHICULO : "termina_en"
+    VEHICULO_COMPARTIDO ||--o{ REPORTE_DANO : "recibe"
+
+    INTERSECCION {
+        uuid id PK
+        varchar nombre
+        float lat
+        float lon
+        uuid corredor_id "ref logica"
+    }
+    SEMAFORO {
+        uuid id PK
+        uuid interseccion_id FK
+        varchar id_ntcip UK
+        varchar estado "OPERATIVO, FALLA, MANUAL"
+        varchar fase_actual
+        timestamp ultimo_ack
+    }
+    SOLICITUD_PRIORIDAD {
+        uuid id PK
+        uuid interseccion_id FK
+        uuid reemplazada_por_id FK "nullable, conflicto resuelto por mayor prioridad"
+        varchar motivo "BUS_RETRASADO_5MIN, EMERGENCIA"
+        int prioridad "1 = EMERGENCIA, 2 = BUS"
+        uuid vehiculo_id "ref logica a tracking"
+        int retraso_seg
+        uuid evento_origen_id UK "idempotencia del evento Kafka"
+        varchar estado "PENDIENTE, APLICADA, RECHAZADA, REEMPLAZADA, RESTAURADA"
+        timestamp creado_en
+    }
+    COMANDO_NTCIP {
+        uuid id PK
+        uuid solicitud_id FK
+        uuid semaforo_id FK
+        varchar tipo_mensaje "EXTENDER_VERDE, FORZAR_FASE, RESTAURAR_PLAN"
+        varchar fase_objetivo
+        int duracion_seg
+        bytea payload_bytes "max 256 bytes"
+        int intentos
+        varchar estado "ENVIADO, ACK, TIMEOUT"
+        timestamp enviado_en
+        timestamp ack_en
+    }
+    EVENTO_NTCIP {
+        uuid id PK
+        uuid semaforo_id FK
+        varchar tipo "ESTADO, ALARMA, ACK, FALLA"
+        varchar fase_reportada
+        bytea payload_bytes "max 256 bytes"
+        timestamp recibido_en
+    }
+    ZONA_ESTACION {
+        uuid id PK
+        varchar nombre
+        float lat
+        float lon
+        int capacidad
+    }
+    VEHICULO_COMPARTIDO {
+        uuid id PK
+        uuid proveedor_id "ref logica a identity"
+        varchar id_externo "id en la plataforma del proveedor"
+        uuid zona_id FK
+        varchar tipo "SCOOTER, BICICLETA"
+        int bateria_pct
+        varchar estado "DISPONIBLE, RESERVADO, EN_USO, DANADO"
+        float lat
+        float lon
+    }
+    RESERVA {
+        uuid id PK
+        uuid vehiculo_id FK
+        uuid ciudadano_id "ref logica"
+        timestamp creada_en
+        timestamp expira_en
+        varchar estado "ACTIVA, USADA, EXPIRADA, CANCELADA"
+    }
+    DESBLOQUEO {
+        uuid id PK
+        uuid reserva_id FK
+        varchar metodo "QR, APP"
+        timestamp ts
+        boolean exitoso
+    }
+    USO_VEHICULO {
+        uuid id PK
+        uuid reserva_id FK, UK
+        uuid zona_fin_id FK "nullable"
+        timestamp inicio
+        timestamp fin
+        int distancia_m
+        varchar estado "EN_CURSO, FINALIZADO"
+    }
+    REPORTE_DANO {
+        uuid id PK
+        uuid vehiculo_id FK
+        uuid reportado_por "ref logica"
+        varchar descripcion
+        varchar severidad
+        varchar estado "ABIERTO, EN_REPARACION, CERRADO"
+        timestamp ts
+    }

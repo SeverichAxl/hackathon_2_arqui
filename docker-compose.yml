@@ -1,15 +1,18 @@
-# Dueño: Axl (Arquitecto). Uso normal en la hackathon: `docker compose up -d` (solo la BD). Ver datos: `npx prisma studio` en cada servicio.
+# Dueño: Axl (Arquitecto). Uso normal en la hackathon: `docker compose up -d` (levanta Postgres/TimescaleDB + Redpanda).
+# Ver datos: `npx prisma studio` en cada servicio.
 # Demo completa containerizada: `docker compose --profile full up --build`
 x-nest: &nest
   profiles: ["full"]
   depends_on:
     postgres:
       condition: service_healthy
+    redpanda:
+      condition: service_started
 
 services:
   postgres:
-    image: postgres:16-alpine
-    container_name: kata-db
+    image: timescale/timescaledb:latest-pg16
+    container_name: urbanflow-db
     environment:
       POSTGRES_USER: kata
       POSTGRES_PASSWORD: kata
@@ -22,12 +25,29 @@ services:
       interval: 3s
       retries: 10
 
+  redpanda:
+    image: redpandadata/redpanda:latest
+    container_name: urbanflow-kafka
+    command:
+      - redpanda
+      - start
+      - --smp=1
+      - --memory=512M
+      - --overprovisioned
+      - --node-id=0
+      - --kafka-addr=internal://0.0.0.0:29092,external://0.0.0.0:9092
+      - --advertise-kafka-addr=internal://redpanda:29092,external://localhost:9092
+      - --set=redpanda.auto_create_topics_enabled=true
+    ports:
+      - "9092:9092"
+
   ms-modulo1:
     <<: *nest
     build: { context: ./services/ms-modulo1, dockerfile: ../../docker/Dockerfile.nest }
     environment:
       PORT: 3001
       DATABASE_URL: postgresql://kata:kata@postgres:5432/db_modulo1
+      KAFKA_BROKERS: redpanda:29092
     ports: ["3001:3001"]
 
   ms-modulo2:
@@ -37,6 +57,8 @@ services:
       PORT: 3002
       DATABASE_URL: postgresql://kata:kata@postgres:5432/db_modulo2
       MS_MODULO1_URL: http://ms-modulo1:3001
+      MS_MODULO5_URL: http://ms-modulo5:3005
+      KAFKA_BROKERS: redpanda:29092
     ports: ["3002:3002"]
 
   ms-modulo3:
@@ -46,6 +68,8 @@ services:
       PORT: 3003
       DATABASE_URL: postgresql://kata:kata@postgres:5432/db_modulo3
       MS_MODULO1_URL: http://ms-modulo1:3001
+      MS_MODULO6_URL: http://ms-modulo6:3006
+      KAFKA_BROKERS: redpanda:29092
     ports: ["3003:3003"]
 
   ms-modulo4:
@@ -55,7 +79,29 @@ services:
       PORT: 3004
       DATABASE_URL: postgresql://kata:kata@postgres:5432/db_modulo4
       MS_MODULO1_URL: http://ms-modulo1:3001
+      KAFKA_BROKERS: redpanda:29092
     ports: ["3004:3004"]
+
+  ms-modulo5:
+    <<: *nest
+    build: { context: ./services/ms-modulo5, dockerfile: ../../docker/Dockerfile.nest }
+    environment:
+      PORT: 3005
+      DATABASE_URL: postgresql://kata:kata@postgres:5432/db_modulo5
+      MS_MODULO1_URL: http://ms-modulo1:3001
+      MS_MODULO2_URL: http://ms-modulo2:3002
+      MS_MODULO6_URL: http://ms-modulo6:3006
+      KAFKA_BROKERS: redpanda:29092
+    ports: ["3005:3005"]
+
+  ms-modulo6:
+    <<: *nest
+    build: { context: ./services/ms-modulo6, dockerfile: ../../docker/Dockerfile.nest }
+    environment:
+      PORT: 3006
+      DATABASE_URL: postgresql://kata:kata@postgres:5432/db_modulo6
+      KAFKA_BROKERS: redpanda:29092
+    ports: ["3006:3006"]
 
 volumes:
   pgdata:

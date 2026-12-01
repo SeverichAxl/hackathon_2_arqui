@@ -1,0 +1,263 @@
+@startuml 01-Contexto
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Context.puml
+title C4 Nivel 1 - Contexto: UrbanFlow Plataforma de Movilidad Urbana
+LAYOUT_WITH_LEGEND()
+
+Person(ciudadano, "Ciudadano", "Planifica rutas, paga y recibe notificaciones (3.2M)")
+Person(conductor, "Conductor de bus", "Recibe ordenes de re-ruta (~4.500)")
+Person(operador, "Operador Centro de Control", "Monitorea e interviene, turnos 24/7 (~200)")
+Person(proveedor, "Proveedor de movilidad", "Gestiona scooters, bicicletas y carpooling")
+Person(analista, "Analista / Autoridad municipal", "Consulta KPIs de movilidad")
+Person(auditor, "Auditor regulador", "Audita re-enrutamientos y tarifas")
+Person(admin, "Administrador", "Usuarios, roles, tarifas")
+
+System(urbanflow, "UrbanFlow Plataforma", "Rutas multimodales, pago unificado, semaforos, prediccion y auditoria")
+
+System_Ext(semaforos, "Semaforos inteligentes", "NTCIP sobre 4G privada, bidireccional, max 256 bytes")
+System_Ext(flota, "Flota GPS buses y metro", "Posiciones en tiempo real")
+System_Ext(emergencias, "Despacho de emergencias", "Posicion y alertas de vehiculos de emergencia")
+System_Ext(validadores, "Validadores NFC/QR", "Lectores en buses, estaciones y torniquetes")
+System_Ext(bancos, "Entidades financieras", "Cobros y liquidaciones")
+System_Ext(datalake, "Data Lake AWS S3", "Historico de 10 anios (cuenta de la alcaldia)")
+System_Ext(ext, "Plataformas de movilidad compartida", "APIs de flota")
+System_Ext(push, "FCM / APNs", "Entrega de push (respaldo)")
+
+Rel(ciudadano, urbanflow, "Planifica, paga, recibe alertas")
+Rel(conductor, urbanflow, "Recibe ordenes y confirma")
+Rel(operador, urbanflow, "Monitorea")
+Rel(proveedor, urbanflow, "Gestiona flota")
+Rel(analista, urbanflow, "Consulta KPIs")
+Rel(auditor, urbanflow, "Revisa trazabilidad")
+Rel(admin, urbanflow, "Administra")
+Rel(flota, urbanflow, "Envia GPS", "MQTT/HTTPS")
+Rel(emergencias, urbanflow, "Envia posicion de emergencias", "HTTPS")
+Rel(validadores, urbanflow, "Envia validaciones", "HTTPS/MQTT")
+Rel(urbanflow, semaforos, "Instrucciones de prioridad", "NTCIP")
+Rel(semaforos, urbanflow, "ACK, estado y fallas", "NTCIP")
+Rel(urbanflow, bancos, "Cobros y liquidaciones", "HTTPS")
+Rel(urbanflow, datalake, "Lee historico / escribe anonimizado", "S3 API")
+Rel(ext, urbanflow, "Estado de flota", "HTTPS")
+Rel(urbanflow, ext, "Desbloqueo remoto", "HTTPS")
+Rel(urbanflow, push, "Envia push", "HTTPS")
+@enduml
+
+@startuml 02-Contenedores
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+title C4 Nivel 2 - Contenedores: UrbanFlow
+LAYOUT_WITH_LEGEND()
+
+Person(ciudadano, "Ciudadano")
+Person(conductor, "Conductor")
+Person(operador, "Operador CC")
+Person(otros, "Analista / Auditor / Admin / Proveedor")
+
+System_Ext(semaforos, "Semaforos NTCIP", "Bidireccional, max 256 bytes")
+System_Ext(flota, "Flota GPS")
+System_Ext(emergencias, "Despacho de emergencias")
+System_Ext(validadores, "Validadores NFC/QR")
+System_Ext(bancos, "Entidades financieras")
+System_Ext(datalake, "Data Lake S3")
+System_Ext(ext, "Plataformas de movilidad compartida")
+System_Ext(push, "FCM / APNs")
+
+System_Boundary(uf, "UrbanFlow Plataforma") {
+    Container(appC, "App Ciudadano", "React Native", "Rutas, pago, notificaciones")
+    Container(appD, "App Conductor", "React Native", "Ordenes de re-ruta y ack")
+    Container(cc, "Consola Centro de Control", "React SPA", "Monitoreo e intervencion")
+    Container(portal, "Portal Web", "React SPA", "Analitica, auditoria, admin, proveedores")
+    Container(gw, "API Gateway", "Spring Cloud Gateway", "JWT, rate limiting, proxy WebSocket")
+
+    ContainerQueue(kafka, "Event Streaming", "Apache Kafka", "posiciones, viajes, pagos, predicciones, ordenes, acks, auditoria")
+
+    Container(identity, "Identity Service", "Spring Boot", "RBAC")
+    ContainerDb(identityDb, "identity-db", "PostgreSQL")
+    Container(route, "Route Service", "Spring Boot", "Rutas multimodales, cache de pesos y tarifas")
+    ContainerDb(routeGraphDb, "route-graph-db", "Neo4j", "Grafo")
+    ContainerDb(routeCatalogDb, "route-catalog-db", "PostgreSQL", "Catalogo de lineas y paradas")
+    Container(tracking, "Tracking Service", "Spring Boot", "GPS, ETA exacta, retraso, flota")
+    ContainerDb(trackingDb, "tracking-db", "TimescaleDB", "Telemetria y flota")
+    Container(trip, "Trip Service", "Spring Boot", "Viaje, ubicacion viva con TTL, anonimizacion")
+    ContainerDb(tripDb, "trip-db", "PostgreSQL + Redis", "Viajes y ubicacion viva")
+    Container(payment, "Payment Service", "Spring Boot", "Pago unificado, cargo por tramo, tarifas versionadas, outbox")
+    ContainerDb(paymentDb, "payment-db", "PostgreSQL")
+    Container(signal, "Signal Service", "Spring Boot", "Decide prioridad y adaptador NTCIP bidireccional")
+    ContainerDb(signalDb, "signal-db", "PostgreSQL")
+    Container(micro, "Micromobility Service", "Spring Boot", "Reservas, desbloqueo y usos")
+    ContainerDb(microDb, "micromob-db", "PostgreSQL + Redis")
+    Container(pred, "Congestion Prediction Service", "Python FastAPI", "Prediccion a 30 min")
+    ContainerDb(predDb, "prediction-db", "PostgreSQL")
+    Container(reroute, "Reroute Service", "Spring Boot", "Re-ruta en menos de 10 s (deteccion a ack)")
+    ContainerDb(rerouteDb, "reroute-db", "PostgreSQL", "Ordenes y outbox")
+    Container(notif, "Notification Service", "Spring Boot", "Ordenes (WebSocket + push de respaldo) y alertas de viaje")
+    ContainerDb(notifDb, "notification-db", "MongoDB / DocumentDB")
+    Container(analytics, "Analytics Service", "Spring Boot", "KPIs en tiempo real")
+    ContainerDb(analyticsDb, "analytics-db", "ClickHouse")
+    Container(lakeSink, "Lake Ingestion", "Kafka Connect S3 Sink + Spark/Glue", "Eventos anonimizados al data lake")
+    Container(audit, "Audit Service", "Spring Boot", "Append-only, hash encadenado, checkpoints")
+    ContainerDb(auditDb, "audit-db", "PostgreSQL")
+}
+
+Rel(ciudadano, appC, "Usa")
+Rel(conductor, appD, "Usa")
+Rel(operador, cc, "Usa")
+Rel(otros, portal, "Usa")
+Rel(appC, gw, "HTTPS / WebSocket")
+Rel(appD, gw, "HTTPS / WebSocket (ordenes y acks)")
+Rel(cc, gw, "HTTPS / WebSocket")
+Rel(portal, gw, "HTTPS")
+
+Rel(gw, identity, "Autentica", "REST")
+Rel(gw, route, "Planifica", "REST")
+Rel(gw, tracking, "ETA en vivo", "REST/WS")
+Rel(gw, trip, "Viajes", "REST")
+Rel(gw, payment, "Pagos", "REST")
+Rel(gw, micro, "Reservas", "REST")
+Rel(gw, signal, "Estado y override manual", "REST")
+Rel(gw, pred, "Predicciones (consola CC)", "REST")
+Rel(gw, reroute, "Ordenes e intervencion manual", "REST")
+Rel(gw, notif, "WebSocket, acks y dispositivos", "WS/REST")
+Rel(gw, analytics, "KPIs", "REST")
+Rel(gw, audit, "Auditoria", "REST")
+
+Rel(identity, identityDb, "Lee/escribe")
+Rel(route, routeGraphDb, "Consulta grafo")
+Rel(route, routeCatalogDb, "Lee/escribe")
+Rel(tracking, trackingDb, "Escribe")
+Rel(trip, tripDb, "Lee/escribe")
+Rel(payment, paymentDb, "Lee/escribe")
+Rel(signal, signalDb, "Lee/escribe")
+Rel(micro, microDb, "Lee/escribe")
+Rel(pred, predDb, "Lee/escribe")
+Rel(reroute, rerouteDb, "Lee/escribe")
+Rel(notif, notifDb, "Lee/escribe")
+Rel(analytics, analyticsDb, "Lee/escribe")
+Rel(audit, auditDb, "Solo inserta")
+
+Rel(tracking, kafka, "Publica posiciones, retrasos y alertas")
+Rel(trip, kafka, "Publica ciclo de viaje y viajes anonimizados")
+Rel(payment, kafka, "Publica validaciones, cargos y tarifas (outbox)")
+Rel(micro, kafka, "Publica estado de flota y usos")
+Rel(pred, kafka, "Publica predicciones")
+Rel(reroute, kafka, "Publica ordenes y eventos auditables (outbox)")
+Rel(notif, kafka, "Publica acks de orden")
+Rel(kafka, route, "Tarifas, congestion, disponibilidad")
+Rel(kafka, pred, "Posiciones")
+Rel(kafka, reroute, "Predicciones, retrasos y acks")
+Rel(kafka, signal, "Posiciones, retrasos y emergencias")
+Rel(kafka, trip, "Validaciones y usos de micromovilidad")
+Rel(kafka, payment, "Tramos, viajes finalizados y usos")
+Rel(kafka, notif, "Ordenes, alertas y ciclo de viaje")
+Rel(kafka, analytics, "Eventos para KPIs")
+Rel(kafka, lakeSink, "Eventos anonimizados")
+Rel(kafka, audit, "Eventos auditables")
+
+Rel(reroute, route, "Consulta ruta alterna", "gRPC")
+
+Rel(flota, tracking, "Envia GPS", "MQTT/HTTPS")
+Rel(emergencias, tracking, "Posicion de emergencias", "HTTPS")
+Rel(validadores, payment, "Validaciones NFC/QR", "HTTPS/MQTT")
+Rel(signal, semaforos, "Comandos de prioridad", "NTCIP, max 256 bytes")
+Rel(semaforos, signal, "ACK, estado y fallas", "NTCIP, max 256 bytes")
+Rel(payment, bancos, "Cobros y liquidaciones", "HTTPS")
+Rel(pred, datalake, "Historico para entrenamiento", "S3 API")
+Rel(lakeSink, datalake, "Escribe anonimizado (Parquet)", "S3 API")
+Rel(micro, ext, "Desbloqueo y estado", "HTTPS")
+Rel(ext, micro, "Estado de flota", "HTTPS")
+Rel(notif, push, "Envia push (respaldo)", "HTTPS")
+@enduml
+
+@startuml 03-Componentes-Reroute
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Component.puml
+title C4 Nivel 3 - Componentes: Reroute Service
+LAYOUT_WITH_LEGEND()
+
+ContainerQueue_Ext(kafka, "Event Streaming", "Apache Kafka")
+Container_Ext(route, "Route Service", "Spring Boot", "Grafo de rutas")
+ContainerDb_Ext(rerouteDb, "reroute-db", "PostgreSQL")
+
+Container_Boundary(reroute, "Reroute Service") {
+    Component(detector, "Detector de Anomalias", "Kafka Consumer", "Consume predicciones y retrasos")
+    Component(planner, "Planificador de Ruta Alterna", "Servicio de dominio", "Calcula ruta alterna consultando el grafo")
+    Component(dispatcher, "Despachador de Ordenes", "Kafka Producer", "Emite orden al conductor")
+    Component(ackHandler, "Manejador de Acks", "Kafka Consumer", "Marca RECONOCIDA o FALLIDA por timeout")
+    Component(repo, "Repositorio de Ordenes", "Spring Data JPA", "Persiste ordenes y tiempos (ts_deteccion, ts_emision, ts_ack)")
+    Component(outbox, "Publicador de Auditoria", "Transactional Outbox", "Eventos auditables atomicos con la orden")
+}
+
+Rel(kafka, detector, "Predicciones y retrasos")
+Rel(detector, planner, "Solicita ruta alterna")
+Rel(planner, route, "Consulta ruta alterna", "gRPC")
+Rel(planner, dispatcher, "Entrega ruta")
+Rel(dispatcher, repo, "Registra orden (ts_emision)")
+Rel(repo, rerouteDb, "Persiste orden y outbox (misma transaccion)")
+Rel(dispatcher, outbox, "Genera eventos auditables")
+Rel(dispatcher, kafka, "Publica orden")
+Rel(outbox, kafka, "Publica eventos de auditoria")
+Rel(kafka, ackHandler, "Acks de orden")
+Rel(ackHandler, repo, "Marca RECONOCIDA / FALLIDA (ts_ack)")
+Rel(ackHandler, outbox, "Genera evento RECONOCIDO / FALLIDO")
+@enduml
+
+@startuml 04-Secuencia-Reenrutamiento
+title Secuencia: Re-enrutamiento automatico de un bus (SLA: deteccion a ack menor a 10 s)
+participant "Flota GPS" as gps
+participant "Tracking Service" as trk
+queue "Kafka" as k
+participant "Prediction Service" as pred
+participant "Reroute Service" as rr
+participant "Route Service" as rt
+participant "Audit Service" as au
+participant "Notification Service" as nt
+actor "Conductor (App)" as drv
+actor "Operador CC" as op
+
+gps -> trk : posicion GPS
+trk -> k : posiciones y retraso
+k -> pred : consume posiciones
+pred -> k : congestion predicha (30 min)
+k -> rr : consume prediccion / retraso
+note over rr : ts_deteccion
+rr -> rt : consulta ruta alterna (grafo, gRPC)
+rt --> rr : ruta alterna
+rr -> rr : TX unica: guarda orden (EMITIDA, ts_emision)\n+ outbox (DETECTADO, EMITIDO)
+rr -> k : orden de re-enrutamiento
+rr -> k : eventos auditables DETECTADO / EMITIDO
+k -> au : consume eventos auditables
+au -> au : inserta con hash encadenado\n(cadena REENRUTAMIENTO, idempotente por evento_origen_id)
+k -> nt : consume orden
+nt -> drv : orden por WebSocket (push FCM si no hay sesion)
+alt ack recibido
+    drv --> nt : ack (ts_ack)
+    nt -> k : ack de orden
+    k -> rr : consume ack
+    rr -> rr : estado RECONOCIDA + outbox RECONOCIDO
+    rr -> k : evento auditable RECONOCIDO
+    k -> au : consume y encadena
+else sin ack en el umbral (ej. 8 s)
+    rr -> rr : estado FALLIDA + outbox FALLIDO
+    rr -> k : evento auditable FALLIDO y alerta
+    k -> au : consume y encadena
+    k -> nt : alerta para el operador
+    nt -> op : alerta (intervencion manual)
+end
+note over rr, drv : SLA = ts_ack - ts_deteccion < 10 s
+@enduml
+
+@startuml 05-Prioridad-Semaforos
+title Secuencia: Prioridad de semaforo (bus con retraso mayor a 5 min o emergencia)
+participant "Flota GPS / Emergencias" as src
+participant "Tracking Service" as trk
+queue "Kafka" as k
+participant "Signal Service" as sig
+participant "Semaforo (NTCIP)" as sem
+
+src -> trk : posicion (bus o vehiculo de emergencia)
+trk -> k : posicion y retraso
+k -> sig : consume eventos
+sig -> sig : evalua regla (retraso mayor a 5 min o emergencia)\ncrea SOLICITUD_PRIORIDAD (EMERGENCIA > BUS)
+sig -> sem : comando NTCIP (max 256 bytes)
+sem --> sig : ACK / estado de fase (max 256 bytes)
+sig -> sig : registra EVENTO_NTCIP y marca APLICADA
+sig -> sem : RESTAURAR_PLAN al pasar el vehiculo
+sem --> sig : ACK
+@enduml

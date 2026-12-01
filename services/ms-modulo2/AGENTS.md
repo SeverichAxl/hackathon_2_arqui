@@ -1,26 +1,33 @@
 # AGENTS.md – ms-modulo2 · **ms-transporte**
 
-**Dueño:** Elias · **Rol:** Dev Backend · **MVP 1 (60%) – Inciso II · MVP 2 (70%) – Inciso IV**
-**Puerto:** `3002` · **BD:** `db_modulo2` · **time-series**: tabla `PosicionGPS` indexada por `(vehiculoId, ts)` (hypertable TimescaleDB si Axl activa esa imagen; si no, Postgres con índice temporal).
-**Gateway del front:** `/api/m2` · **Contrato:** [`contracts/modulo2.md`](../../contracts/modulo2.md) (lo escribe Axl)
+**Dueño Backend:** Elias · **Dueño Frontend:** Axl (`apps/web/app/modulo2`) · **MVP 1 (60%) Inciso II + MVP 2 (70%) Inciso IV**
+**Puerto:** `3002` · **BD:** `db_modulo2` · **Time-Series** (`PosicionGPS` indexada por `(vehiculoId, ts DESC)` sobre TimescaleDB) + control bidireccional de semáforos NTCIP.
+**Gateway del front:** `/api/m2` · **Contrato oficial:** [`contracts/modulo2.md`](../../contracts/modulo2.md) · **ER de referencia:** `docs_referenciales/03_catalogo_rastreo.mmd` y `04_semaforos_micromovilidad.mmd`.
 
 ## Qué es este servicio (kata UrbanFlow)
-**Rastreo en tiempo real** de buses y metros (posición GPS → llegadas a cada parada) y **control de semáforos inteligentes** con prioridad.
+1. **Rastreo GPS en tiempo real** de buses, metros y vehículos de emergencia (`AMBULANCIA`, `BOMBEROS`, `POLICIA`), registrando llegadas exactas por parada.
+2. **Control de semáforos inteligentes NTCIP** sobre red 4G privada: otorga prioridad cuando `retrasoMin > 5` o se detecta un vehículo de emergencia, arbitrando conflictos (`EMERGENCIA` prioridad 1 desplaza a `BUS_RETRASADO` prioridad 2) y validando mensajes bidireccionales de **máximo 256 bytes**.
 
-## Modelo propuesto (ajustar al contrato)
-`Vehiculo` (código, tipo BUS/METRO, línea, conductor, emergencia, activo) · `PosicionGPS` (vehiculoId, lat, lng, velocidad, ts) · `Llegada` (vehiculoId, paradaCodigo, horaProgramada, horaReal, retrasoMin) · `Semaforo` (código, intersección, estado) · `ComandoSemaforo` (semaforoId, motivo BUS_RETRASADO/EMERGENCIA, payload, bytes, ts)
+## Entidades del contrato (`contracts/modulo2.md`)
+- `Vehiculo` (`codigo`, `tipo`, `lineaCodigo`, `corredor`, `conductor`, `capacidad`, `ocupacionPct`, `emergencia`, `rutaActual`, `activo`)
+- `PosicionGPS` (`vehiculoId`, `lat`, `lng`, `velocidadKmh`, `ocupacionPct`, `retrasoMin`, `paradaCercana`, `ts` — índice `@@index([vehiculoId, ts(sort: Desc)])`)
+- `Llegada` (`vehiculoId`, `paradaCodigo`, `horaProgramada`, `horaReal`, `retrasoMin`)
+- `Semaforo` (`codigo` NTCIP, `interseccion`, `corredor`, `estado`, `faseActual`, `ultimoAck`, `activo`)
+- `ComandoSemaforo` (`semaforoId`, `vehiculoId`, `motivo`, `prioridad`, `tipoMensaje`, `faseObjetivo`, `duracionSeg`, `payloadNtcip`, `bytes`, `ackPayload`, `estado`, `ts`)
 
-## Endpoints propuestos
-`GET/POST /vehiculos` · **`POST /telemetria/posiciones`** (ingesta) · `GET /vehiculos/:id/ultima-posicion` · `GET /paradas/:codigo/llegadas` · `GET /semaforos` · **`POST /semaforos/prioridad`** · `GET /semaforos/comandos` · `GET /stats`
+## Endpoints clave a implementar
+- `GET/POST /vehiculos`, `PATCH /vehiculos/:id/baja`
+- **`POST /telemetria/posiciones`** → guarda posición y llegada; si `retrasoMin > 5` publica `bus.retraso` (hacia `ms-modulo5`) y si hay retraso > 5 o `emergencia = true` dispara prioridad en el semáforo cercano.
+- `GET /vehiculos/:id/ultima-posicion`, **`GET /paradas/:codigo/llegadas`**
+- `GET /semaforos`, **`POST /semaforos/prioridad`**, `GET /semaforos/comandos`
+- `GET /stats` (incluye `indicePuntualidadPct`, `ocupacionPromedioPct`, `flujoPorCorredor` para el Panel de Analítica), `POST /eventos`, `GET /health`.
 
-## Regla de negocio (en el backend)
-Si `retrasoMin > 5` → publicar `bus.retraso` y generar comando de prioridad al semáforo. Vehículo de emergencia → prioridad inmediata. **Mensaje NTCIP ≤ 256 bytes**: validar `Buffer.byteLength(payload) <= 256` o rechazar con `BadRequestException`.
+## Regla crítica NTCIP ≤ 256 bytes
+- En `POST /semaforos/prioridad` (y al disparar prioridad automática), calcular `const bytes = Buffer.byteLength(payloadNtcip, 'utf8')`. Si `bytes > 256`, lanzar `BadRequestException('Mensaje NTCIP excede 256 bytes')`. Usar `LegadoClient` (`src/integracion/legado.client.ts`) para simular el `ACK` entrante bidireccional del controlador semafórico.
 
-## Eventos (Kafka / Redpanda)
-Publica `bus.retraso`, `semaforo.comando`. Consume `bus.reenrutado` (actualiza la ruta del vehículo).
-
-Tópicos del sistema: `bus.retraso`, `semaforo.comando`, `bus.reenrutado`, `tarifa.cambiada`, `pago.realizado`, `notificacion.enviada`.
-Si Kafka no está operativo a las 19:15 → **Plan B**: el productor hace `POST /eventos` por HTTP al consumidor (mismo formato de mensaje) y el ADR lo documenta.
+## Eventos (Kafka / Redpanda + Plan B HTTP en `src/eventos`)
+- **Publica:** `bus.retraso` (a `ms-modulo5`) y `semaforo.comando`.
+- **Consume:** `bus.reenrutado` (actualiza `Vehiculo.rutaActual`).
 
 ## Comandos
 ```powershell
@@ -32,28 +39,12 @@ npx prisma studio
 ```
 
 ## Reglas para el asistente de IA
-- Lee también el [`AGENTS.md` raíz](../../AGENTS.md) y el [plan](../../PLAN_HACKATHON.md).
-- **Solo edita archivos dentro de esta carpeta.** Nada de `apps/web`, otros servicios, `docker-compose.yml` ni `services/ms-template`.
-- Respeta `contracts/modulo2.md`; si hay que cambiarlo, avisa para que Axl lo acuerde.
-- No instales dependencias nuevas sin confirmación (`kafkajs` lo aprueba el equipo una sola vez, para todos).
-- BD propia; datos de otros servicios **solo por HTTP o eventos**, nunca leyendo otra BD.
-- Validaciones con `class-validator`; errores con excepciones de Nest y mensajes en español.
-- Baja lógica (`activo = false`), nunca borrado físico.
-- Tras cambiar `prisma/schema.prisma`: `npm run db:setup` y seed realista (montos en Bs).
+- **Solo edita archivos dentro de `services/ms-modulo2/`.** Respeta [`contracts/modulo2.md`](../../contracts/modulo2.md).
+- No instales dependencias nuevas sin confirmación. Baja lógica (`activo = false`).
 - Verificar: `npm run build` sin errores y endpoints probados en `http://localhost:3002/docs`.
-- Al hacer el PR, pasar a Elias endpoints + regla para el informe técnico.
 
-## Hitos (hora real, hackathon 18:30–20:45)
-| Hora | Qué |
-|---|---|
-| 18:45–19:00 | Setup, modelos Vehiculo/PosicionGPS/Llegada, seed |
-| 19:00–19:25 | Ingesta GPS + llegadas + evento `bus.retraso` → **PR 19:25** |
-| 19:30–19:55 | Semáforos + regla 256 bytes → **PR 19:55** |
-| 20:00 | → pasa a `ms-modulo6` (auditoría) |
-
-## Mis tareas
-- [ ] Modelo Prisma según contrato
-- [ ] Endpoints y regla de negocio
-- [ ] Eventos publicados / consumidos
-- [ ] `GET /stats` para el Dashboard
-- [ ] Seed realista
+## Mis tareas (Elias)
+- [ ] Modelos `Vehiculo`, `PosicionGPS` (con índice time-series), `Llegada`, `Semaforo`, `ComandoSemaforo` y seed realista
+- [ ] `POST /telemetria/posiciones` + llegadas por parada + emisión de `bus.retraso` (PR 19:25)
+- [ ] `POST /semaforos/prioridad` con arbitraje `EMERGENCIA > BUS_RETRASADO` y validación `<= 256 bytes` + ACK NTCIP (PR 19:55)
+- [ ] `GET /stats` completo para el Panel de Analítica

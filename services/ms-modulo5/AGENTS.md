@@ -1,28 +1,28 @@
 # AGENTS.md – ms-modulo5 · **ms-congestion**
 
-**Dueño:** Jean · **Rol:** Dev Backend · **MVP 3 (80%) – Incisos VI y VII**
-**Puerto:** `3005` · **BD:** `db_modulo5` · relacional (Postgres).
-**Gateway del front:** `/api/m5` · **Contrato:** [`contracts/modulo5.md`](../../contracts/modulo5.md) (lo escribe Axl)
-
-> ⚠️ **Carpeta aún sin código:** Axl debe copiar `services/ms-template` aquí (puerto, `.env.example`, BD en `docker/init.sql`, rewrite en `next.config.ts`) antes de empezar.
+**Dueño Backend:** Jean · **Dueño Frontend:** Axl (`apps/web/app/modulo5`) · **MVP 3 (80%) – Incisos VI y VII**
+**Puerto:** `3005` · **BD:** `db_modulo5` · Relacional (PostgreSQL).
+**Gateway del front:** `/api/m5` · **Contrato oficial:** [`contracts/modulo5.md`](../../contracts/modulo5.md) · **ER y C4 de referencia:** `docs_referenciales/05_prediccion_reenrutamiento_notif_auditoria.mmd` y `docs/diagramas/c4-componentes-reenrutamiento.md`.
 
 ## Qué es este servicio (kata UrbanFlow)
-**Predicción de congestión a 30 min**, **re-enrutamiento automático** de buses notificando a conductores y **notificaciones push** a ciudadanos con viaje activo.
+**Predicción de congestión con 30 minutos de anticipación**, **re-enrutamiento automático de buses en `< 10 segundos`** (desde detección hasta despacho/ACK del conductor) y **notificaciones personalizadas** a conductores y ciudadanos con viaje activo, emitiendo eventos auditables hacia `ms-modulo6` (`ms-auditoria`).
 
-## Modelo propuesto (ajustar al contrato)
-`Corredor` (código, nombre, capacidad) · `Prediccion` (corredorId, horizonteMin=30, indiceCongestion 0–1, nivel, ts) · `Reenrutamiento` (vehiculoId, corredorOrigen, rutaAlternativa, motivo, msDeteccion, ts) · `Notificacion` (destino CONDUCTOR/CIUDADANO, destinatario, mensaje, leida, ts)
+## Entidades del contrato (`contracts/modulo5.md`)
+- `Corredor` (`codigo`, `nombre`, `capacidadVehHora`, `flujoActualVehHora`, `velocidadMediaKmh`, `activo`)
+- `Prediccion` (`corredorId`, `horizonteMin` = 30, `indiceCongestion` 0–1, `nivel`: `BAJO | MEDIO | ALTO | CRITICO`, `confianza`, `modeloFuente`, `validaPara`, `generadaEn`)
+- `Reenrutamiento` (`correlacionId`, `prediccionId?`, `corredorId`, `vehiculoCodigo`, `lineaCodigo`, `conductor`, `motivo`: `CONGESTION_PREDICHA | RETRASO | EMERGENCIA`, `rutaAnterior` JSON, `rutaAlternativa` JSON, `tsDeteccion`, `tsEmision`, `tsAck`, `slaMs`, `estado`: `EMITIDA | RECONOCIDA | FALLIDA`)
+- `Notificacion` (`destinoTipo`: `CONDUCTOR | CIUDADANO`, `destinatario`, `lineaCodigo`, `tipo`, `canal`: `WEBSOCKET | PUSH`, `mensaje`, `leida`, `enviadaEn`)
 
-## Endpoints propuestos
-**`POST /predicciones/calcular`** · `GET /predicciones` · **`POST /reenrutamientos`** · `GET /reenrutamientos` · `GET /notificaciones?destinatario=` · `PATCH /notificaciones/:id/leer` · `GET /stats`
+## Endpoints clave a implementar
+- `GET/POST /corredores`
+- **`POST /predicciones/calcular`** y `GET /predicciones` → calcula `indiceCongestion` a 30 min; si `>= 0.70`, dispara re-enrutamiento automático y notificaciones.
+- **`POST /reenrutamientos`**, `GET /reenrutamientos` y **`PATCH /reenrutamientos/:id/ack`** → mide `slaMs < 10000` (< 10 s), consulta ruta alternativa a `ms-modulo1` (`GET /rutas/alternativa` con timeout corto y fallback local para garantizar el SLA) y publica eventos auditables (`DETECTADO` / `EMITIDO` / `RECONOCIDO`).
+- `GET /notificaciones`, `PATCH /notificaciones/:id/leer`
+- `POST /eventos` (consume `bus.retraso` desde `ms-modulo2`), `GET /stats`, `GET /health`.
 
-## Regla de negocio (en el backend)
-Predicción simple y explicable: promedio móvil del flujo + factor de hora pico (7–9, 17–19); si índice ≥ 0.7 → re-enrutar buses del corredor y notificar a conductores y ciudadanos afectados. Medir y guardar el tiempo de re-enrutamiento (**< 10 s**). El histórico de 10 años (S3) se documenta en el modelo del data lake.
-
-## Eventos (Kafka / Redpanda)
-Consume `bus.retraso`. Publica **`bus.reenrutado`** y `notificacion.enviada`.
-
-Tópicos del sistema: `bus.retraso`, `semaforo.comando`, `bus.reenrutado`, `tarifa.cambiada`, `pago.realizado`, `notificacion.enviada`.
-Si Kafka no está operativo a las 19:15 → **Plan B**: el productor hace `POST /eventos` por HTTP al consumidor (mismo formato de mensaje) y el ADR lo documenta.
+## Eventos (Kafka / Redpanda + Plan B HTTP en `src/eventos`)
+- **Consume:** `bus.retraso` (dispara re-enrutamiento con `motivo = 'RETRASO'`).
+- **Publica:** `bus.reenrutado` (hacia `ms-modulo6` cadena `REENRUTAMIENTO`, `ms-modulo2` y `ms-modulo1`) y `notificacion.enviada`.
 
 ## Comandos
 ```powershell
@@ -34,26 +34,12 @@ npx prisma studio
 ```
 
 ## Reglas para el asistente de IA
-- Lee también el [`AGENTS.md` raíz](../../AGENTS.md) y el [plan](../../PLAN_HACKATHON.md).
-- **Solo edita archivos dentro de esta carpeta.** Nada de `apps/web`, otros servicios, `docker-compose.yml` ni `services/ms-template`.
-- Respeta `contracts/modulo5.md`; si hay que cambiarlo, avisa para que Axl lo acuerde.
-- No instales dependencias nuevas sin confirmación (`kafkajs` lo aprueba el equipo una sola vez, para todos).
-- BD propia; datos de otros servicios **solo por HTTP o eventos**, nunca leyendo otra BD.
-- Validaciones con `class-validator`; errores con excepciones de Nest y mensajes en español.
-- Baja lógica (`activo = false`), nunca borrado físico.
-- Tras cambiar `prisma/schema.prisma`: `npm run db:setup` y seed realista (montos en Bs).
+- **Solo edita archivos dentro de `services/ms-modulo5/`.** Respeta [`contracts/modulo5.md`](../../contracts/modulo5.md).
+- No instales dependencias nuevas sin confirmación. Baja lógica (`activo = false`).
 - Verificar: `npm run build` sin errores y endpoints probados en `http://localhost:3005/docs`.
-- Al hacer el PR, pasar a Elias endpoints + regla para el informe técnico.
 
-## Hitos (hora real, hackathon 18:30–20:45)
-| Hora | Qué |
-|---|---|
-| 19:30–20:10 | Predicción + re-enrutamiento + notificaciones → **PR 20:10** |
-| 20:10–20:30 | Fixes y seed |
-
-## Mis tareas
-- [ ] Modelo Prisma según contrato
-- [ ] Endpoints y regla de negocio
-- [ ] Eventos publicados / consumidos
-- [ ] `GET /stats` para el Dashboard
-- [ ] Seed realista
+## Mis tareas (Jean – parte 2, 19:30–20:10)
+- [ ] Modelos `Corredor`, `Prediccion`, `Reenrutamiento`, `Notificacion` y seed realista
+- [ ] `POST /predicciones/calcular` (horizonte 30 min + umbral ≥ 0.70)
+- [ ] Motor de re-enrutamiento con `slaMs < 10000`, `PATCH /reenrutamientos/:id/ack`, notificaciones y emisión a `ms-auditoria`
+- [ ] `GET /stats` con `slaPromedioMs` y `corredoresCriticos` para el Panel de Analítica

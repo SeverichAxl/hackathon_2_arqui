@@ -1,0 +1,115 @@
+%% Servicios independientes, una BD cada uno (NO hay FK entre ellos; solo referencias logicas y eventos Kafka):
+%% prediction-service (prediction-db) | reroute-service (reroute-db) | notification-service (MongoDB, aqui relacional) | audit-service (audit-db append-only)
+%% v2:
+%%  - ORDEN_REENRUTAMIENTO ya no tiene FK a PREDICCION (otra BD) y prediccion_id es nullable (motivo RETRASO/EMERGENCIA).
+%%  - Rutas anterior/nueva se guardan como snapshot JSONB (evidencia para el regulador).
+%%  - SLA medido por tramos: ts_deteccion -> ts_emision -> ts_ack. SLA = ts_ack - ts_deteccion < 10 s.
+%%  - OUTBOX_EVENTO en reroute-db: orden + eventos auditables se escriben en la misma transaccion.
+%%  - Notificaciones solo durante viaje activo: SUSCRIPCION_VIAJE se crea con ViajeIniciado y se vacia con ViajeFinalizado.
+%%  - EVENTO_AUDITORIA es realmente append-only: ya nada se actualiza. El sellado trimestral referencia rangos de secuencia.
+%%  - Escritor unico por cadena (clave de particion = cadena) para que el hash encadenado sea determinista.
+erDiagram
+    MODELO_ML ||--o{ PREDICCION_CONGESTION : "genera"
+    ORDEN_REENRUTAMIENTO ||--o{ OUTBOX_EVENTO : "emite"
+    DISPOSITIVO ||--o{ SUSCRIPCION_VIAJE : "registra"
+    DISPOSITIVO ||--o{ NOTIFICACION : "recibe"
+    PLANTILLA_NOTIFICACION ||--o{ NOTIFICACION : "usa"
+    SUSCRIPCION_VIAJE |o--o{ NOTIFICACION : "origina"
+
+    MODELO_ML {
+        uuid id PK
+        varchar nombre
+        varchar version
+        varchar origen_datos "data lake S3 10 anios"
+        float metrica_error
+        timestamp entrenado_en
+    }
+    PREDICCION_CONGESTION {
+        uuid id PK
+        uuid modelo_id FK
+        uuid corredor_id "ref logica"
+        int horizonte_min "30"
+        timestamp valida_para "generada_en + horizonte"
+        varchar nivel "BAJO, MEDIO, ALTO, CRITICO"
+        float confianza
+        timestamp generada_en
+    }
+    ORDEN_REENRUTAMIENTO {
+        uuid id PK
+        uuid prediccion_id "ref logica a prediction, nullable"
+        uuid vehiculo_id "ref logica"
+        uuid conductor_id "ref logica, resuelto con ASIGNACION_CONDUCTOR vigente"
+        varchar motivo "CONGESTION_PREDICHA, RETRASO, EMERGENCIA"
+        jsonb ruta_anterior "snapshot de paradas/tramos"
+        jsonb ruta_nueva "snapshot de paradas/tramos"
+        varchar canal_entrega "WEBSOCKET, PUSH"
+        timestamp ts_deteccion
+        timestamp ts_emision
+        timestamp ts_ack "ack del conductor"
+        varchar estado "EMITIDA, RECONOCIDA, FALLIDA"
+    }
+    OUTBOX_EVENTO {
+        uuid id PK "se publica como evento_origen_id en Kafka"
+        uuid orden_id FK
+        varchar etapa "DETECTADO, EMITIDO, RECONOCIDO, FALLIDO"
+        jsonb payload
+        timestamp creado_en
+        timestamp publicado_en "null hasta que el relay lo publica"
+    }
+    DISPOSITIVO {
+        uuid id PK
+        uuid usuario_id "ref logica"
+        varchar plataforma "ANDROID, IOS"
+        varchar token_push
+    }
+    SUSCRIPCION_VIAJE {
+        uuid id PK
+        uuid dispositivo_id FK
+        uuid viaje_id "ref logica; se anula al finalizar"
+        jsonb lineas_ids "lineas del viaje; se vacia al finalizar"
+        boolean activa
+        timestamp creada_en
+        timestamp finalizada_en
+    }
+    PLANTILLA_NOTIFICACION {
+        int id PK
+        varchar tipo "INTERRUPCION, DESVIO, ALTERNATIVA, ORDEN_RUTA"
+        varchar contenido
+    }
+    NOTIFICACION {
+        uuid id PK
+        uuid dispositivo_id FK
+        int plantilla_id FK
+        uuid suscripcion_id FK "nullable (ordenes a conductor no tienen suscripcion)"
+        varchar canal "WEBSOCKET, PUSH"
+        varchar estado "PENDIENTE, ENVIADA, LEIDA, FALLIDA"
+        timestamp enviada_en
+    }
+    EVENTO_AUDITORIA {
+        uuid id PK
+        varchar cadena "REENRUTAMIENTO, TARIFA"
+        bigint secuencia "monotona por cadena; UK(cadena, secuencia)"
+        uuid evento_origen_id UK "idempotencia ante duplicados de Kafka"
+        uuid correlacion_id "une DETECTADO, EMITIDO, RECONOCIDO de una misma orden"
+        varchar tipo "REENRUTAMIENTO, CAMBIO_TARIFA"
+        varchar etapa "DETECTADO, EMITIDO, RECONOCIDO, FALLIDO, TARIFA_CREADA, REGLA_CREADA"
+        varchar entidad
+        uuid entidad_id
+        varchar actor_tipo "SISTEMA, USUARIO"
+        uuid actor_id "nullable si SISTEMA"
+        jsonb payload_antes
+        jsonb payload_despues
+        timestamp ts
+        varchar hash_previo
+        varchar hash_actual
+    }
+    CHECKPOINT_AUDITORIA {
+        uuid id PK
+        varchar cadena
+        varchar trimestre "ej: 2026-T4"
+        bigint secuencia_desde
+        bigint secuencia_hasta
+        varchar hash_raiz "sella el rango; los eventos NO se modifican"
+        varchar firmado_por
+        timestamp cerrado_en
+    }

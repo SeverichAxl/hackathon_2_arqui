@@ -1,26 +1,29 @@
 # AGENTS.md – ms-modulo3 · **ms-pagos**
 
-**Dueño:** Laura · **Rol:** Dev Backend · **MVP 1 (60%) – Inciso III**
-**Puerto:** `3003` · **BD:** `db_modulo3` · **relacional** (Postgres, transacciones ACID con `prisma.$transaction`).
-**Gateway del front:** `/api/m3` · **Contrato:** [`contracts/modulo3.md`](../../contracts/modulo3.md) (lo escribe Axl)
+**Dueña Backend:** Laura · **Dueña Frontend:** Luciana (`apps/web/app/modulo3`) · **MVP 1 (60%) – Inciso III**
+**Puerto:** `3003` · **BD:** `db_modulo3` · **Relacional ACID** (PostgreSQL con `prisma.$transaction`, tarifas versionadas inmutables y trazabilidad de cambios hacia auditoría).
+**Gateway del front:** `/api/m3` · **Contrato oficial:** [`contracts/modulo3.md`](../../contracts/modulo3.md) · **ER de referencia:** `docs_referenciales/02_viajes_pagos.mmd`.
 
 ## Qué es este servicio (kata UrbanFlow)
-**Pago unificado** con tarjeta física NFC, app móvil y QR. Descuenta automáticamente según la **combinación de modos** del viaje.
+**Sistema de pago unificado** con tarjeta física `NFC`, `APP` móvil y código `QR`, integrado con entidades financieras (`LegadoClient`), que descuenta automáticamente según la **combinación de modos** usada en un viaje y audita cada cambio de tarifa.
 
-## Modelo propuesto (ajustar al contrato)
-`MedioPago` (tipo NFC/APP/QR, código, titular, saldo, activo) · `Tarifa` (modo, montoBase, vigenteDesde, activo) · `Viaje` (medioPagoId, modos[], montoCobrado, descuento, ts) · `Recarga`
+## Entidades del contrato (`contracts/modulo3.md`)
+- `MedioPago` (`codigo`, `titular`, `tipo`: `NFC | APP | QR`, `saldoBs`, `entidadFinanciera`, `activo`)
+- `Tarifa` (`modo`: `BUS | METRO | SCOOTER | BICI | CARPOOL`, `montoBaseBs`, `version`, `vigenteDesde`, `vigenteHasta`, `motivo`, `creadoPor`, `eventoAuditoriaId`, `activo`)
+- `Viaje` (`medioPagoId`, `modos`, `montoBrutoBs`, `descuentoBs`, `montoCobradoBs`, `detalleTramos` JSON, `referenciaBancaria`, `estado`, `ts`)
+- `Recarga` (`medioPagoId`, `montoBs`, `entidadFinanciera`, `ts`)
 
-## Endpoints propuestos
-`GET/POST /medios-pago`, `PATCH /medios-pago/:id/baja` · `POST /medios-pago/:id/recargas` · **`POST /viajes/cobrar`** `{medioPagoId, modos:[BUS,METRO,SCOOTER]}` · `GET /viajes?medioPagoId=` · `GET/POST /tarifas`, **`PATCH /tarifas/:id`** · `GET /stats`
+## Endpoints clave a implementar
+- `GET/POST /medios-pago`, `PATCH /medios-pago/:id/baja`
+- **`POST /medios-pago/:id/recargas`**
+- **`POST /viajes/cobrar`** `{ medioPagoId, modos: ["BUS", "METRO", "SCOOTER"] }` → aplica descuento multimodal (1er modo 100%, 2do modo -50%, 3er+ modo -75%; `CAMINATA` = 0 Bs), valida saldo y descuenta en `prisma.$transaction`.
+- `GET /viajes?medioPagoId=`
+- `GET /tarifas?soloVigentes=true`
+- **`POST /tarifas/cambiar`** (y `PATCH /tarifas/:id`) → **nunca sobrescribe** la tarifa anterior: cierra `vigenteHasta = now()`, `activo = false`, crea nueva fila `version + 1` con `eventoAuditoriaId` UUID y publica `tarifa.cambiada` hacia `ms-modulo6` (`ms-auditoria`).
+- `GET /stats`, `POST /eventos`, `GET /health`.
 
-## Regla de negocio (en el backend)
-Cobro = suma de tarifas con **descuento por transbordo multimodal** (ej. 2º modo −50 %, 3º gratis; se fija en el contrato). Saldo insuficiente → `BadRequestException`. Cobro y descuento de saldo dentro de `$transaction`. Un cambio de tarifa crea una nueva fila vigente (no se sobrescribe).
-
-## Eventos (Kafka / Redpanda)
-Publica `tarifa.cambiada` y `pago.realizado`.
-
-Tópicos del sistema: `bus.retraso`, `semaforo.comando`, `bus.reenrutado`, `tarifa.cambiada`, `pago.realizado`, `notificacion.enviada`.
-Si Kafka no está operativo a las 19:15 → **Plan B**: el productor hace `POST /eventos` por HTTP al consumidor (mismo formato de mensaje) y el ADR lo documenta.
+## Eventos (Kafka / Redpanda + Plan B HTTP en `src/eventos`)
+- **Publica:** `tarifa.cambiada` (con `eventoOrigenId`, `payloadAntes` y `payloadDespues` hacia `ms-modulo6` cadena `TARIFA` — usa `EventosService` que envía por Kafka y respalda por HTTP a `MS_MODULO6_URL/eventos`) y `pago.realizado`.
 
 ## Comandos
 ```powershell
@@ -32,27 +35,13 @@ npx prisma studio
 ```
 
 ## Reglas para el asistente de IA
-- Lee también el [`AGENTS.md` raíz](../../AGENTS.md) y el [plan](../../PLAN_HACKATHON.md).
-- **Solo edita archivos dentro de esta carpeta.** Nada de `apps/web`, otros servicios, `docker-compose.yml` ni `services/ms-template`.
-- Respeta `contracts/modulo3.md`; si hay que cambiarlo, avisa para que Axl lo acuerde.
-- No instales dependencias nuevas sin confirmación (`kafkajs` lo aprueba el equipo una sola vez, para todos).
-- BD propia; datos de otros servicios **solo por HTTP o eventos**, nunca leyendo otra BD.
-- Validaciones con `class-validator`; errores con excepciones de Nest y mensajes en español.
-- Baja lógica (`activo = false`), nunca borrado físico.
-- Tras cambiar `prisma/schema.prisma`: `npm run db:setup` y seed realista (montos en Bs).
+- **Solo edita archivos dentro de `services/ms-modulo3/`.** Respeta [`contracts/modulo3.md`](../../contracts/modulo3.md).
+- No instales dependencias nuevas sin confirmación. Baja lógica (`activo = false`), y en `Tarifa` versionado inmutable.
 - Verificar: `npm run build` sin errores y endpoints probados en `http://localhost:3003/docs`.
-- Al hacer el PR, pasar a Elias endpoints + regla para el informe técnico.
 
-## Hitos (hora real, hackathon 18:30–20:45)
-| Hora | Qué |
-|---|---|
-| 18:45–19:00 | Setup, modelos, seed de tarifas y medios de pago |
-| 19:00–19:25 | Cobro multimodal + recargas → **PR 19:25** |
-| 19:30 | → pasa a `ms-modulo4` (movilidad) |
-
-## Mis tareas
-- [ ] Modelo Prisma según contrato
-- [ ] Endpoints y regla de negocio
-- [ ] Eventos publicados / consumidos
-- [ ] `GET /stats` para el Dashboard
-- [ ] Seed realista
+## Mis tareas (Laura – parte 1, 18:45–19:25)
+- [ ] Modelos `MedioPago`, `Tarifa`, `Viaje`, `Recarga` y seed realista en Bs
+- [ ] `POST /viajes/cobrar` con cálculo por combinación de modos y `$transaction` ACID
+- [ ] `POST /medios-pago/:id/recargas`
+- [ ] `POST /tarifas/cambiar` versionado + emisión de `tarifa.cambiada` hacia `ms-auditoria`
+- [ ] `GET /stats` para el Panel de Analítica

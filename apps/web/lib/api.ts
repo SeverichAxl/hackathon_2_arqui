@@ -21,12 +21,13 @@ async function request<T>(mod: ModuleKey, path: string, init?: RequestInit): Pro
 
 export const api = {
   get: <T>(mod: ModuleKey, path: string) => request<T>(mod, path),
-  post: <T>(mod: ModuleKey, path: string, body: unknown) => request<T>(mod, path, { method: "POST", body: JSON.stringify(body) }),
+  post: <T>(mod: ModuleKey, path: string, body: unknown) =>
+    request<T>(mod, path, { method: "POST", body: JSON.stringify(body) }),
   patch: <T>(mod: ModuleKey, path: string, body?: unknown) =>
     request<T>(mod, path, { method: "PATCH", body: body ? JSON.stringify(body) : undefined }),
 };
 
-/** Modelo genérico del template (renombrar campos mañana según contrato) */
+/** Modelo genérico base del esqueleto */
 export interface Registro {
   id: number;
   codigo: string;
@@ -47,23 +48,38 @@ export interface Stats {
   porCategoria: { categoria: string; cantidad: number }[];
 }
 
-export interface Auditoria {
+/** Tipos base para ms-modulo6 (Auditoría Regulatoria Append-Only) */
+export interface EventoAuditoria {
   id: number;
+  cadena: "REENRUTAMIENTO" | "TARIFA" | string;
+  secuencia: number;
+  eventoOrigenId: string;
+  correlacionId?: string | null;
+  tipo: string;
+  etapa: string;
+  servicioOrigen: string;
   entidad: string;
-  registroId?: string | null;
-  accion: string;
-  usuario: string;
-  detalles?: Record<string, unknown> | null;
-  hashIntegridad?: string | null;
-  createdAt: string;
+  entidadId: string;
+  actorTipo: string;
+  actorId?: string | null;
+  payloadAntes?: Record<string, unknown> | null;
+  payloadDespues: Record<string, unknown>;
+  hashPrevio: string;
+  hashActual: string;
+  ts: string;
 }
 
-export interface ResumenAuditoria {
-  totalEventos: number;
-  estadoCumplimiento: string;
-  porEntidad: { entidad: string; cantidad: number }[];
-  porAccion: { accion: string; cantidad: number }[];
-  ultimosEventos: Auditoria[];
+export interface VerificacionIntegridad {
+  integro: boolean;
+  algoritmo: string;
+  totalVerificados: number;
+  cadenas: {
+    cadena: string;
+    eventos: number;
+    integro: boolean;
+    ultimoHash: string;
+  }[];
+  primerFallo?: Record<string, unknown>;
 }
 
 export const formatMoney = (n: number | string) =>

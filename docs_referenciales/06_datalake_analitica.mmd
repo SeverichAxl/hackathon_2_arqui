@@ -1,0 +1,153 @@
+%% Data lake historico en AWS S3 (Parquet particionado por fecha). Modelo estrella.
+%% Capas: raw (Kafka Connect S3 Sink) -> curated (Spark/Glue; aqui se mapean los 10 anios ya existentes en el lago) -> gold (este modelo).
+%% Ubicaciones anonimizadas (privacidad diferencial) ANTES de ingresar al lago: FACT_VIAJE se alimenta solo de VIAJE_ANONIMIZADO
+%% (trip-service). Nunca llegan ciudadano_id ni trayectorias de usuario.
+%% v2:
+%%  - DIM_TIEMPO pasa a grano minuto; FACT_POSICION se agrega por minuto y linea (no por ping).
+%%  - Se separa FACT_PUNTUALIDAD de FACT_CONGESTION; se agregan FACT_PREDICCION (predicho vs real, para reentrenar) y FACT_USO_MICROMOV.
+%%  - DIM_BASELINE define la linea base para co2_evitado_g (meta: -30% en 3 anios).
+%%  - Dimensiones con SCD tipo 2 (vigente_desde/hasta) y clave de negocio para trazabilidad al origen.
+erDiagram
+    DIM_TIEMPO ||--o{ FACT_VIAJE : "fecha"
+    DIM_CORREDOR ||--o{ FACT_VIAJE : "corredor"
+    DIM_MODO ||--o{ FACT_VIAJE : "modo"
+    DIM_LINEA ||--o{ FACT_POSICION : "linea"
+    DIM_TIEMPO ||--o{ FACT_POSICION : "fecha"
+    DIM_LINEA ||--o{ FACT_PUNTUALIDAD : "linea"
+    DIM_PARADA ||--o{ FACT_PUNTUALIDAD : "parada"
+    DIM_TIEMPO ||--o{ FACT_PUNTUALIDAD : "fecha"
+    DIM_CORREDOR ||--o{ FACT_CONGESTION : "corredor"
+    DIM_TIEMPO ||--o{ FACT_CONGESTION : "fecha"
+    DIM_CORREDOR ||--o{ FACT_PREDICCION : "corredor"
+    DIM_TIEMPO ||--o{ FACT_PREDICCION : "fecha"
+    DIM_MODELO ||--o{ FACT_PREDICCION : "modelo"
+    DIM_ZONA ||--o{ FACT_EMISION : "zona"
+    DIM_TIEMPO ||--o{ FACT_EMISION : "fecha"
+    DIM_MODO ||--o{ FACT_EMISION : "modo"
+    DIM_BASELINE ||--o{ FACT_EMISION : "linea_base"
+    DIM_ZONA ||--o{ FACT_USO_MICROMOV : "zona"
+    DIM_TIEMPO ||--o{ FACT_USO_MICROMOV : "fecha"
+    DIM_MODO ||--o{ FACT_USO_MICROMOV : "modo"
+    DIM_ZONA ||--o{ DIM_CORREDOR : "agrupa"
+    DIM_MODO ||--o{ DIM_LINEA : "clasifica"
+
+    DIM_TIEMPO {
+        int tiempo_id PK "grano minuto"
+        date fecha
+        int hora
+        int minuto
+        int dia_semana
+        boolean es_hora_pico "7-9 y 17-19"
+    }
+    DIM_CORREDOR {
+        int corredor_id PK
+        uuid corredor_uuid "clave de negocio"
+        varchar nombre
+        int zona_id FK
+        date vigente_desde
+        date vigente_hasta
+    }
+    DIM_MODO {
+        int modo_id PK
+        varchar nombre
+        decimal factor_co2_g_km
+    }
+    DIM_LINEA {
+        int linea_id PK
+        uuid linea_uuid "clave de negocio"
+        varchar codigo
+        int modo_id FK
+        date vigente_desde
+        date vigente_hasta
+    }
+    DIM_PARADA {
+        int parada_id PK
+        uuid parada_uuid "clave de negocio"
+        varchar nombre
+        varchar tipo
+        date vigente_desde
+        date vigente_hasta
+    }
+    DIM_ZONA {
+        int zona_id PK
+        varchar nombre
+        varchar distrito
+    }
+    DIM_MODELO {
+        int modelo_id PK
+        varchar nombre
+        varchar version
+    }
+    DIM_BASELINE {
+        int baseline_id PK
+        int anio_base
+        varchar modo_referencia "ej: auto particular"
+        decimal factor_co2_g_km
+    }
+    FACT_VIAJE {
+        bigint viaje_sk PK
+        uuid viaje_anon_id "viene de VIAJE_ANONIMIZADO; no enlazable a ciudadano"
+        int tiempo_id FK
+        int corredor_id FK
+        int modo_id FK
+        int duracion_seg
+        decimal costo
+        decimal co2_gramos
+        varchar origen_geohash_anonimo "precision limitada + ruido"
+        varchar destino_geohash_anonimo
+        float epsilon
+        int k_min
+    }
+    FACT_POSICION {
+        bigint pos_sk PK
+        int tiempo_id FK "agregado por minuto"
+        int linea_id FK
+        float velocidad_prom_kmh
+        float ocupacion_prom_pct
+        float retraso_prom_seg
+        int n_vehiculos
+    }
+    FACT_PUNTUALIDAD {
+        bigint punt_sk PK
+        int tiempo_id FK
+        int linea_id FK
+        int parada_id FK
+        int n_llegadas
+        float retraso_prom_seg
+        float indice_puntualidad
+    }
+    FACT_CONGESTION {
+        bigint cong_sk PK
+        int tiempo_id FK
+        int corredor_id FK
+        float indice_congestion
+        float flujo_veh_hora
+    }
+    FACT_PREDICCION {
+        bigint pred_sk PK
+        int tiempo_id FK
+        int corredor_id FK
+        int modelo_id FK
+        varchar nivel_predicho
+        varchar nivel_real
+        float error_abs
+        float confianza
+    }
+    FACT_EMISION {
+        bigint emi_sk PK
+        int tiempo_id FK
+        int zona_id FK
+        int modo_id FK
+        int baseline_id FK
+        decimal co2_emitido_g
+        decimal co2_evitado_g
+    }
+    FACT_USO_MICROMOV {
+        bigint uso_sk PK
+        int tiempo_id FK
+        int zona_id FK
+        int modo_id FK
+        int n_usos
+        bigint distancia_total_m
+        float duracion_prom_seg
+    }

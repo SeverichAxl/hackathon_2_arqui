@@ -9,14 +9,14 @@ async function bootstrap() {
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
 
   const config = new DocumentBuilder()
-    .setTitle('ms-modulo3')
-    .setDescription('Módulo 3')
-    .setVersion('0.1.0')
+    .setTitle('ms-pagos (ms-modulo3)')
+    .setDescription('UrbanFlow – Pago unificado NFC/APP/QR y tarifas versionadas inmutables')
+    .setVersion('1.0.0')
     .build();
   SwaggerModule.setup('docs', app, SwaggerModule.createDocument(app, config));
 
   const port = process.env.PORT ?? 3003;
   await app.listen(port);
-  console.log(`ms-modulo3 escuchando en http://localhost:${port} (Swagger: /docs)`);
+  console.log(`ms-pagos (ms-modulo3) escuchando en http://localhost:${port} (Swagger: /docs)`);
 }
 bootstrap();

@@ -1,0 +1,112 @@
+%% Servicios: route-service (grafo Neo4j = route-graph-db + catalogo PostgreSQL = route-catalog-db)
+%%            y tracking-service (tracking-db: TimescaleDB, incluye catalogo de flota)
+%% Relaciones entre servicios = referencias logicas (sin FK).
+%% En Neo4j: (:Parada)-[:TRAMO {distancia_m, tiempo_base_seg, modo}]->(:Parada). TRAMO_GRAFO modela esas aristas.
+%% El costo NO se guarda en la arista: se calcula con la tarifa vigente (cache en route-service alimentado por el
+%% evento TarifaCreada). Los pesos dinamicos (congestion/ETA) son un overlay en cache, no se escriben en el grafo.
+%% POSICION_VEHICULO y LLEGADA_PARADA son hypertables (particion por ts; compresion y retencion definidas por politica).
+%% v2: patron de ruta (sentido/circulares), franja de servicio (para calcular retraso), flota y asignaciones en tracking,
+%%     vehiculos de emergencia, zonas de micromovilidad como nodos del grafo, CAMINATA como modo.
+erDiagram
+    %% ---------- route-service (catalogo) ----------
+    MODO_TRANSPORTE ||--o{ LINEA : "clasifica"
+    CORREDOR ||--o{ LINEA : "contiene"
+    LINEA ||--|{ PATRON_RUTA : "tiene"
+    PATRON_RUTA ||--|{ PATRON_PARADA : "recorre"
+    PARADA ||--o{ PATRON_PARADA : "pertenece"
+    PATRON_RUTA ||--o{ FRANJA_SERVICIO : "opera_en"
+    PARADA ||--o{ TRAMO_GRAFO : "origen"
+    PARADA ||--o{ TRAMO_GRAFO : "destino"
+
+    %% ---------- tracking-service ----------
+    VEHICULO ||--o{ ASIGNACION_CONDUCTOR : "asignado_en"
+    VEHICULO ||--o{ POSICION_VEHICULO : "emite"
+    VEHICULO ||--o{ LLEGADA_PARADA : "llega"
+
+    MODO_TRANSPORTE {
+        int id PK
+        varchar nombre UK "BUS, METRO, SCOOTER, BICI, CARPOOL, CAMINATA"
+        decimal factor_co2_g_km "CAMINATA y BICI = 0"
+    }
+    CORREDOR {
+        uuid id PK
+        varchar nombre
+        geometry trazado
+    }
+    LINEA {
+        uuid id PK
+        int modo_id FK
+        uuid corredor_id FK
+        varchar codigo UK
+        varchar nombre
+    }
+    PATRON_RUTA {
+        uuid id PK
+        uuid linea_id FK
+        varchar sentido "IDA, VUELTA"
+        boolean es_circular
+        varchar nombre
+    }
+    PATRON_PARADA {
+        uuid patron_id PK, FK
+        int orden PK "una parada puede repetirse en circulares"
+        uuid parada_id FK
+    }
+    FRANJA_SERVICIO {
+        uuid id PK
+        uuid patron_id FK
+        varchar tipo_dia "LABORAL, SABADO, FESTIVO"
+        time hora_inicio
+        time hora_fin
+        int intervalo_seg "frecuencia programada; base para calcular retraso"
+    }
+    PARADA {
+        uuid id PK
+        varchar nombre
+        float lat
+        float lon
+        varchar tipo "PARADA, ESTACION, INTERSECCION, ZONA_MICROMOVILIDAD"
+        uuid zona_micromov_id "ref logica a micromobility, solo si tipo = ZONA_MICROMOVILIDAD"
+    }
+    TRAMO_GRAFO {
+        uuid id PK
+        uuid parada_origen_id FK
+        uuid parada_destino_id FK
+        varchar modo "BUS, METRO, SCOOTER, BICI, CAMINATA"
+        uuid patron_id "ref, null en tramos a pie/micromovilidad"
+        int distancia_m
+        int tiempo_base_seg "tiempo sin congestion"
+    }
+    VEHICULO {
+        uuid id PK
+        uuid linea_id "ref logica a route, null en emergencia"
+        varchar placa UK
+        varchar tipo "BUS, METRO, AMBULANCIA, BOMBEROS, POLICIA"
+        int capacidad
+        varchar estado
+    }
+    ASIGNACION_CONDUCTOR {
+        uuid id PK
+        uuid vehiculo_id FK
+        uuid conductor_id "ref logica a identity"
+        timestamp inicio
+        timestamp fin "null = turno en curso"
+    }
+    POSICION_VEHICULO {
+        timestamp ts PK
+        uuid vehiculo_id PK
+        uuid linea_id "denormalizado para consultas y analitica"
+        float lat
+        float lon
+        float velocidad_kmh
+        int ocupacion_pct
+        int retraso_seg "vs FRANJA_SERVICIO"
+    }
+    LLEGADA_PARADA {
+        timestamp ts PK "momento del calculo"
+        uuid parada_id PK
+        uuid vehiculo_id PK
+        timestamp eta_ts "llegada estimada actualizada"
+        timestamp llegada_real_ts "null hasta que llega"
+        int retraso_seg
+    }

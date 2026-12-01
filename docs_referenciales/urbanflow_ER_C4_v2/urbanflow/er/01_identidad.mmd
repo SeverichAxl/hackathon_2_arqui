@@ -1,0 +1,62 @@
+%% Servicio: identity-service | BD: PostgreSQL (identity-db)
+%% Roles semilla: CIUDADANO, CONDUCTOR, OPERADOR_CC, PROVEEDOR, ANALISTA, AUDITOR, ADMIN
+%% v2: se elimina CONDUCTOR.bus_asignado_id. La asignacion conductor-vehiculo es dinamica (turnos) y vive en
+%%     tracking-service (ASIGNACION_CONDUCTOR); aqui solo queda la identidad del conductor.
+%% PII (documento_identidad, telefono, email): cifrado a nivel de columna.
+erDiagram
+    USUARIO ||--o{ USUARIO_ROL : "tiene"
+    ROL ||--o{ USUARIO_ROL : "asignado_a"
+    ROL ||--o{ ROL_PERMISO : "otorga"
+    PERMISO ||--o{ ROL_PERMISO : "incluido_en"
+    USUARIO ||--o| PERFIL_CIUDADANO : "es"
+    USUARIO ||--o| CONDUCTOR : "es"
+    USUARIO ||--o| OPERADOR_CC : "es"
+    PROVEEDOR_MOVILIDAD ||--o{ USUARIO : "agrupa_usuarios"
+
+    USUARIO {
+        uuid id PK
+        varchar email UK
+        varchar password_hash
+        varchar nombre
+        varchar estado "ACTIVO, BLOQUEADO"
+        uuid proveedor_id FK "solo usuarios de proveedor"
+        timestamp creado_en
+    }
+    ROL {
+        int id PK
+        varchar nombre UK
+    }
+    USUARIO_ROL {
+        uuid usuario_id PK, FK
+        int rol_id PK, FK
+    }
+    PERMISO {
+        int id PK
+        varchar codigo UK "ej: tarifa:editar"
+    }
+    ROL_PERMISO {
+        int rol_id PK, FK
+        int permiso_id PK, FK
+    }
+    PERFIL_CIUDADANO {
+        uuid usuario_id PK, FK
+        varchar documento_identidad "cifrado"
+        varchar telefono "cifrado"
+        boolean consentimiento_ubicacion
+    }
+    CONDUCTOR {
+        uuid usuario_id PK, FK
+        varchar licencia UK
+    }
+    OPERADOR_CC {
+        uuid usuario_id PK, FK
+        varchar turno "MANANA, TARDE, NOCHE"
+        varchar sala
+    }
+    PROVEEDOR_MOVILIDAD {
+        uuid id PK
+        varchar razon_social
+        varchar tipo "SCOOTER, BICICLETA, CARPOOLING (carpooling fuera de alcance de los MVP, ver ADR)"
+        varchar api_key_hash
+        varchar estado
+    }

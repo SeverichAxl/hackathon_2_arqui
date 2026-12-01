@@ -1,26 +1,24 @@
 # AGENTS.md – ms-modulo4 · **ms-movilidad**
 
-**Dueño:** Laura · **Rol:** Dev Backend · **MVP 2 (70%) – Inciso V**
-**Puerto:** `3004` · **BD:** `db_modulo4` · relacional (Postgres).
-**Gateway del front:** `/api/m4` · **Contrato:** [`contracts/modulo4.md`](../../contracts/modulo4.md) (lo escribe Axl)
+**Dueña Backend:** Laura · **Dueño Frontend:** Axl (`apps/web/app/modulo4`) · **MVP 2 (70%) – Inciso V**
+**Puerto:** `3004` · **BD:** `db_modulo4` · Relacional (PostgreSQL).
+**Gateway del front:** `/api/m4` · **Contrato oficial:** [`contracts/modulo4.md`](../../contracts/modulo4.md) · **ER de referencia:** `docs_referenciales/04_semaforos_micromovilidad.mmd`.
 
 ## Qué es este servicio (kata UrbanFlow)
-**Scooters y bicicletas compartidas**: disponibilidad, reservas, desbloqueo remoto y reportes de daños.
+**Gestión de scooters eléctricos, bicicletas compartidas y soporte extensible a carpooling**: disponibilidad por zona, reservas con expiración a los 10 minutos, desbloqueo remoto (`QR` / `APP`), devolución con anonimización del rastro del ciudadano y reportes de daños en tiempo real.
 
-## Modelo propuesto (ajustar al contrato)
-`Unidad` (código, tipo SCOOTER/BICI, proveedor, estado DISPONIBLE/RESERVADA/EN_USO/DANADA, bateria, lat, lng, activo) · `Reserva` (unidadId, usuario, expiraEn, estado) · `ReporteDanio` (unidadId, descripcion, severidad, ts)
+## Entidades del contrato (`contracts/modulo4.md`)
+- `Unidad` (`codigo`, `tipo`: `SCOOTER | BICI | CARPOOLING`, `proveedor`, `zona`, `estado`: `DISPONIBLE | RESERVADA | EN_USO | DANADA`, `bateriaPct`, `lat`, `lng`, `activo`)
+- `Reserva` (`unidadId`, `usuario`, `metodoDesbloqueo`: `QR | APP`, `estado`: `ACTIVA | EN_USO | FINALIZADA | EXPIRADA | CANCELADA`, `creadaEn`, `expiraEn`, `desbloqueadaEn`, `finalizadaEn`, `distanciaM`, `ubicacionUsuarioPurgada`)
+- `ReporteDanio` (`unidadId`, `reportadoPor`, `descripcion`, `severidad`: `BAJA | MEDIA | ALTA | CRITICA`, `estado`, `ts`)
 
-## Endpoints propuestos
-`GET /unidades?estado=&tipo=` · `POST /unidades` · **`POST /reservas`** · **`PATCH /reservas/:id/desbloquear`** · `PATCH /reservas/:id/finalizar` · **`POST /unidades/:id/danios`** · `GET /stats`
-
-## Regla de negocio (en el backend)
-Solo se reserva una unidad `DISPONIBLE` con batería ≥ 20 %. La reserva expira a los 10 min. Desbloqueo solo por el titular de la reserva vigente. Un reporte de daño pasa la unidad a `DANADA` (no reservable).
-
-## Eventos (Kafka / Redpanda)
-Publica `unidad.danada` (opcional).
-
-Tópicos del sistema: `bus.retraso`, `semaforo.comando`, `bus.reenrutado`, `tarifa.cambiada`, `pago.realizado`, `notificacion.enviada`.
-Si Kafka no está operativo a las 19:15 → **Plan B**: el productor hace `POST /eventos` por HTTP al consumidor (mismo formato de mensaje) y el ADR lo documenta.
+## Endpoints clave a implementar
+- `GET /unidades?estado=&tipo=&zona=&activo=`, `GET /unidades/:id`, `POST /unidades`, `PATCH /unidades/:id/baja`
+- **`POST /reservas`** `{ unidadId, usuario }` → valida `estado === 'DISPONIBLE'`, `activo === true` y `bateriaPct >= 20`; fija `expiraEn = now + 10 min` y pasa la unidad a `RESERVADA`.
+- **`PATCH /reservas/:id/desbloquear`** `{ usuario, metodo }` → valida titularidad y vigencia (`now <= expiraEn`); si expiró, libera unidad y rechaza con `400`; si es válida, pasa reserva y unidad a `EN_USO`.
+- **`PATCH /reservas/:id/finalizar`** `{ zonaFin?, lat?, lng?, distanciaM? }` → pasa unidad a `DISPONIBLE` y aplica **privacidad diferencial** anonimizando `usuario` (`ANON-...`) y marcando `ubicacionUsuarioPurgada = true`.
+- **`POST /unidades/:id/danios`** y `GET /danios` → pasa la unidad inmediatamente a `DANADA`.
+- `GET /stats`, `POST /eventos`, `GET /health`.
 
 ## Comandos
 ```powershell
@@ -32,26 +30,12 @@ npx prisma studio
 ```
 
 ## Reglas para el asistente de IA
-- Lee también el [`AGENTS.md` raíz](../../AGENTS.md) y el [plan](../../PLAN_HACKATHON.md).
-- **Solo edita archivos dentro de esta carpeta.** Nada de `apps/web`, otros servicios, `docker-compose.yml` ni `services/ms-template`.
-- Respeta `contracts/modulo4.md`; si hay que cambiarlo, avisa para que Axl lo acuerde.
-- No instales dependencias nuevas sin confirmación (`kafkajs` lo aprueba el equipo una sola vez, para todos).
-- BD propia; datos de otros servicios **solo por HTTP o eventos**, nunca leyendo otra BD.
-- Validaciones con `class-validator`; errores con excepciones de Nest y mensajes en español.
-- Baja lógica (`activo = false`), nunca borrado físico.
-- Tras cambiar `prisma/schema.prisma`: `npm run db:setup` y seed realista (montos en Bs).
+- **Solo edita archivos dentro de `services/ms-modulo4/`.** Respeta [`contracts/modulo4.md`](../../contracts/modulo4.md).
+- No instales dependencias nuevas sin confirmación. Baja lógica (`activo = false`).
 - Verificar: `npm run build` sin errores y endpoints probados en `http://localhost:3004/docs`.
-- Al hacer el PR, pasar a Elias endpoints + regla para el informe técnico.
 
-## Hitos (hora real, hackathon 18:30–20:45)
-| Hora | Qué |
-|---|---|
-| 19:30–19:55 | Reservas, desbloqueo y daños → **PR 19:55** |
-| 20:00–20:30 | Apoyo a ms-modulo5/6, seed y fixes |
-
-## Mis tareas
-- [ ] Modelo Prisma según contrato
-- [ ] Endpoints y regla de negocio
-- [ ] Eventos publicados / consumidos
-- [ ] `GET /stats` para el Dashboard
-- [ ] Seed realista
+## Mis tareas (Laura – parte 2, 19:30–19:55)
+- [ ] Modelos `Unidad`, `Reserva`, `ReporteDanio` y seed realista (scooters con batería <20% y >=20%, bicis, zonas)
+- [ ] Regla de reserva (disponible + batería ≥ 20% + expiración 10 min) y desbloqueo `QR`/`APP`
+- [ ] Finalización de uso con anonimización de usuario y reporte de daños (`unidad → DANADA`)
+- [ ] `GET /stats` para el Panel de Analítica

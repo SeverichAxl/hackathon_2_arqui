@@ -72,9 +72,9 @@ npm run build                              # verificar que compila
 ## Dominio del kata
 | MVP | Módulo | Servicio | Entidades principales | Regla de negocio |
 |---|---|---|---|---|
-| 1 | Rutas multimodales | ms-modulo1 | Nodo, Arista, PlanRuta | Mejor ruta por tiempo/costo/CO₂; excluye tramos inactivos |
-| 1–2 | Transporte y semáforos | ms-modulo2 | Vehiculo, PosicionGPS, Llegada, Semaforo, ComandoSemaforo | Retraso > 5 min o emergencia → prioridad; mensaje ≤ 256 B |
-| 1 | Pago unificado | ms-modulo3 | MedioPago, Tarifa, Viaje | Cobro según combinación de modos; saldo suficiente |
-| 2 | Movilidad compartida | ms-modulo4 | Unidad, Reserva, ReporteDanio | Reserva solo disponible con batería ≥ 20 %; expira 10 min |
-| 3 | Congestión y notificaciones | ms-modulo5 | Corredor, Prediccion, Reenrutamiento, Notificacion | Índice ≥ 0.7 → re-enrutar en < 10 s y notificar |
-| 4 | Auditoría regulatoria | ms-modulo6 | EventoAuditoria | Inmutable, hash encadenado |
+| 1 | Rutas multimodales | ms-modulo1 | Nodo, Arista, PlanRuta | Mejor ruta por tiempo/costo/CO₂ (Dijkstra); excluye tramos inactivos; anonimiza ubicación al finalizar viaje (privacidad diferencial) |
+| 1–2 | Transporte y semáforos | ms-modulo2 | Vehiculo, PosicionGPS, Llegada, Semaforo, ComandoSemaforo | Retraso > 5 min o emergencia → prioridad (EMERGENCIA > BUS); NTCIP bidireccional ≤ 256 B |
+| 1 | Pago unificado | ms-modulo3 | MedioPago, Tarifa, Viaje, Recarga | Descuento multimodal (2º -50%, 3º+ -75%) en `$transaction`; tarifas versionadas inmutables + evento auditable |
+| 2 | Movilidad compartida | ms-modulo4 | Unidad, Reserva, ReporteDanio | Reserva disponible con batería ≥ 20 % (SCOOTER/BICI/CARPOOLING); expira 10 min; daño → DANADA; purga rastro al finalizar |
+| 3 | Congestión y notificaciones | ms-modulo5 | Corredor, Prediccion, Reenrutamiento, Notificacion | Predicción 30 min (índice ≥ 0.7) → re-enrutar en SLA < 10 s (`tsDeteccion → tsAck`), notificar conductor/ciudadano y auditar |
+| 4 | Auditoría regulatoria | ms-modulo6 | EventoAuditoria, CheckpointAuditoria | 100 % append-only (sin update/delete/baja), hash SHA-256 encadenado por cadena (`REENRUTAMIENTO`/`TARIFA`), idempotencia y sellado trimestral |

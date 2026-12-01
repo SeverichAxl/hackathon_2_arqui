@@ -1,0 +1,47 @@
+// Módulo 6 – ms-auditoria (MVP 4 - 100%: Trazabilidad Regulatoria Inmutable)
+// REGLA ESTRICTA: 100% Append-Only (sin updatedAt, sin UPDATE, sin DELETE, sin baja lógica)
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model EventoAuditoria {
+  id             Int      @id @default(autoincrement())
+  cadena         String   // "REENRUTAMIENTO" | "TARIFA"
+  secuencia      Int      // Monótona sin huecos dentro de cada cadena
+  eventoOrigenId String   @unique // UUID de idempotencia ante duplicados Kafka/HTTP
+  correlacionId  String?  // Une DETECTADO -> EMITIDO -> RECONOCIDO de una misma orden
+  tipo           String   // "REENRUTAMIENTO" | "CAMBIO_TARIFA"
+  etapa          String   // "DETECTADO" | "EMITIDO" | "RECONOCIDO" | "FALLIDO" | "TARIFA_CREADA" | "REGLA_CREADA"
+  servicioOrigen String   // "ms-congestion" | "ms-pagos"
+  entidad        String   // "OrdenReenrutamiento" | "Tarifa"
+  entidadId      String
+  actorTipo      String   @default("SISTEMA") // "SISTEMA" | "USUARIO"
+  actorId        String?
+  payloadAntes   Json?
+  payloadDespues Json
+  hashPrevio     String   // "GENESIS" en secuencia=1, o hashActual del evento anterior de la cadena
+  hashActual     String   // SHA-256 determinista del eslabón
+  ts             DateTime @default(now())
+
+  @@unique([cadena, secuencia])
+  @@index([cadena, ts(sort: Desc)])
+  @@index([tipo])
+}
+
+model CheckpointAuditoria {
+  id             Int      @id @default(autoincrement())
+  cadena         String   // "REENRUTAMIENTO" | "TARIFA"
+  trimestre      String   // ej. "2026-T4"
+  secuenciaDesde Int
+  secuenciaHasta Int
+  hashRaiz       String   // Sella el rango sin alterar EventoAuditoria
+  firmadoPor     String
+  cerradoEn      DateTime @default(now())
+
+  @@unique([cadena, trimestre])
+}

@@ -37,6 +37,18 @@ module.exports = {
       ctx.assert(res.data && res.data.status === 'ok', "Respuesta esperada: { status: 'ok' }");
     });
 
+    await ctx.test('ms-modulo5 /health responde 200 y status ok', async () => {
+      const res = await ctx.get(`${urls.modulo5}/health`);
+      ctx.assertEqual(res.status, 200, 'Código HTTP de /health en ms-modulo5');
+      ctx.assert(res.data && res.data.status === 'ok', "Respuesta esperada: { status: 'ok' }");
+    });
+
+    await ctx.test('ms-modulo6 /health responde 200 y status ok', async () => {
+      const res = await ctx.get(`${urls.modulo6}/health`);
+      ctx.assertEqual(res.status, 200, 'Código HTTP de /health en ms-modulo6');
+      ctx.assert(res.data && res.data.status === 'ok', "Respuesta esperada: { status: 'ok' }");
+    });
+
     // 2. Health check de frontend / API Gateway (Next.js :3000)
     await ctx.test('apps/web responde en puerto 3000', async () => {
       const res = await ctx.get(urls.gateway);

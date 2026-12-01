@@ -1,28 +1,28 @@
 # AGENTS.md – ms-modulo6 · **ms-auditoria**
 
-**Dueño:** Elias · **Rol:** Dev Backend · **MVP 4 (100%) – Contexto adicional b)**
-**Puerto:** `3006` · **BD:** `db_modulo6` · **append-only** (Postgres; solo INSERT, sin UPDATE ni DELETE).
-**Gateway del front:** `/api/m6` · **Contrato:** [`contracts/modulo6.md`](../../contracts/modulo6.md) (lo escribe Axl)
+**Dueño Backend:** Elias · **Dueña Frontend:** Luciana (`apps/web/app/modulo6`) · **MVP 4 (100%) – Contexto Adicional b)**
+**Puerto:** `3006` · **BD:** `db_modulo6` · **Append-Only Inmutable** (PostgreSQL: solo `INSERT`, prohibido `UPDATE`, `DELETE` e incluso baja lógica).
+**Gateway del front:** `/api/m6` · **Contrato oficial:** [`contracts/modulo6.md`](../../contracts/modulo6.md) · **ER de referencia:** `docs_referenciales/05_prediccion_reenrutamiento_notif_auditoria.mmd`.
 
-> ⚠️ **Carpeta aún sin código:** Axl debe copiar `services/ms-template` aquí (puerto, `.env.example`, BD en `docker/init.sql`, rewrite en `next.config.ts`) antes de empezar.
+> ✅ **Base preconfigurada lista en esta carpeta:** Ya cuentas con `EventoAuditoria`, `CheckpointAuditoria`, cálculo de hash encadenado SHA-256 por `cadena`, idempotencia por `eventoOrigenId`, verificación criptográfica y reporte trimestral listos en `src/eventos-auditoria/` para conectar consumidores o pulir detalles.
 
 ## Qué es este servicio (kata UrbanFlow)
-**Trazabilidad regulatoria**: registro inmutable de todos los **re-enrutamientos** y **cambios de tarifa** para la auditoría trimestral.
+**Trazabilidad regulatoria trimestral** para el Ente Regulador de Transporte Nacional: almacena de forma inmutable todos los eventos de **re-enrutamientos** (`cadena = "REENRUTAMIENTO"`) y **cambios de tarifa** (`cadena = "TARIFA"`), enlazados con **hash encadenado SHA-256** y cierres por trimestre (`CheckpointAuditoria`).
 
-## Modelo propuesto (ajustar al contrato)
-`EventoAuditoria` (id, tipo REENRUTAMIENTO/CAMBIO_TARIFA, servicioOrigen, entidadId, payload JSON, hash, hashAnterior, ts)
+## Entidades del contrato (`contracts/modulo6.md`)
+- `EventoAuditoria` (`id`, `cadena`: `REENRUTAMIENTO | TARIFA`, `secuencia`, `eventoOrigenId` `@unique`, `correlacionId`, `tipo`, `etapa`, `servicioOrigen`, `entidad`, `entidadId`, `actorTipo`, `actorId`, `payloadAntes`, `payloadDespues`, `hashPrevio`, `hashActual`, `ts`)
+- `CheckpointAuditoria` (`id`, `cadena`, `trimestre`, `secuenciaDesde`, `secuenciaHasta`, `hashRaiz`, `firmadoPor`, `cerradoEn`)
 
-## Endpoints propuestos
-`GET /eventos?tipo=&desde=&hasta=` · `GET /eventos/:id` · **`GET /eventos/verificar`** (integridad de la cadena de hashes) · `GET /reportes/trimestral?anio=&trimestre=` · `GET /stats`
+## Endpoints implementados / del contrato
+- `GET /eventos?cadena=&tipo=&desde=&hasta=`
+- **`GET /eventos/verificar?cadena=`** → recalcula toda la cadena de hashes SHA-256 desde `"GENESIS"` y certifica integridad.
+- `GET /eventos/:id`
+- **`POST /eventos`** → acepta tanto el DTO directo como el sobre `{ topico, payload }` de Kafka/Plan B HTTP, con idempotencia por `eventoOrigenId`.
+- **`GET /reportes/trimestral?anio=2026&trimestre=4`** y **`POST /checkpoints/sellar`**
+- `GET /stats` y `GET /health`.
 
-## Regla de negocio (en el backend)
-Consumir `bus.reenrutado` y `tarifa.cambiada` y guardar con **hash encadenado** (SHA-256 de payload + hash anterior, con `crypto` nativo). Ningún endpoint modifica ni borra: aquí no hay ni siquiera baja lógica.
-
-## Eventos (Kafka / Redpanda)
-Consume `bus.reenrutado`, `tarifa.cambiada`. No publica.
-
-Tópicos del sistema: `bus.retraso`, `semaforo.comando`, `bus.reenrutado`, `tarifa.cambiada`, `pago.realizado`, `notificacion.enviada`.
-Si Kafka no está operativo a las 19:15 → **Plan B**: el productor hace `POST /eventos` por HTTP al consumidor (mismo formato de mensaje) y el ADR lo documenta.
+## Eventos (Kafka / Redpanda + Plan B HTTP)
+- **Consume:** `bus.reenrutado` (desde `ms-modulo5`) y `tarifa.cambiada` (desde `ms-modulo3`). No publica.
 
 ## Comandos
 ```powershell
@@ -34,25 +34,12 @@ npx prisma studio
 ```
 
 ## Reglas para el asistente de IA
-- Lee también el [`AGENTS.md` raíz](../../AGENTS.md) y el [plan](../../PLAN_HACKATHON.md).
-- **Solo edita archivos dentro de esta carpeta.** Nada de `apps/web`, otros servicios, `docker-compose.yml` ni `services/ms-template`.
-- Respeta `contracts/modulo6.md`; si hay que cambiarlo, avisa para que Axl lo acuerde.
-- No instales dependencias nuevas sin confirmación (`kafkajs` lo aprueba el equipo una sola vez, para todos).
-- BD propia; datos de otros servicios **solo por HTTP o eventos**, nunca leyendo otra BD.
-- Validaciones con `class-validator`; errores con excepciones de Nest y mensajes en español.
-- Baja lógica (`activo = false`), nunca borrado físico.
-- Tras cambiar `prisma/schema.prisma`: `npm run db:setup` y seed realista (montos en Bs).
+- **Solo edita archivos dentro de `services/ms-modulo6/`.** Respeta [`contracts/modulo6.md`](../../contracts/modulo6.md).
+- **REGLA ESTRICTA DE AUDITORÍA:** Este servicio es **100 % append-only**. Jamás agregues endpoints ni métodos `update`, `delete` ni baja lógica (`activo = false`) sobre `EventoAuditoria`.
+- No instales dependencias nuevas sin confirmación.
 - Verificar: `npm run build` sin errores y endpoints probados en `http://localhost:3006/docs`.
-- Al hacer el PR, pasar a Elias endpoints + regla para el informe técnico.
 
-## Hitos (hora real, hackathon 18:30–20:45)
-| Hora | Qué |
-|---|---|
-| 20:00–20:25 | Consumidor + hash encadenado + reporte → **PR 20:25** |
-
-## Mis tareas
-- [ ] Modelo Prisma según contrato
-- [ ] Endpoints y regla de negocio
-- [ ] Eventos publicados / consumidos
-- [ ] `GET /stats` para el Dashboard
-- [ ] Seed realista
+## Mis tareas (Elias – parte 2, 20:00–20:25)
+- [ ] Ejecutar `npm run db:setup` y validar cadena de hashes inicial en Swagger (`/docs`)
+- [ ] Verificar recepción de eventos `bus.reenrutado` y `tarifa.cambiada` desde `ms-modulo5` y `ms-modulo3` (vía Kafka o `POST /eventos`)
+- [ ] Probar `GET /eventos/verificar` y `GET /reportes/trimestral` con el frontend de Luciana (`app/modulo6`)

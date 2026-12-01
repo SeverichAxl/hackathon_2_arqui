@@ -47,6 +47,8 @@ const DEFAULT_URLS = {
   modulo2: process.env.MS_MODULO2_URL || 'http://localhost:3002',
   modulo3: process.env.MS_MODULO3_URL || 'http://localhost:3003',
   modulo4: process.env.MS_MODULO4_URL || 'http://localhost:3004',
+  modulo5: process.env.MS_MODULO5_URL || 'http://localhost:3005',
+  modulo6: process.env.MS_MODULO6_URL || 'http://localhost:3006',
 };
 
 // Utilidad HTTP usando fetch nativo de Node.js (con timeout)
@@ -226,9 +228,13 @@ const ALIASES = {
   modulo3: 'modulo3.js',
   m4: 'modulo4.js',
   modulo4: 'modulo4.js',
+  m5: 'modulo5.js',
+  modulo5: 'modulo5.js',
+  m6: 'modulo6.js',
+  modulo6: 'modulo6.js',
 };
 
-const ORDERED_CHECKS = ['base.js', 'modulo1.js', 'modulo2.js', 'modulo3.js', 'modulo4.js'];
+const ORDERED_CHECKS = ['base.js', 'modulo1.js', 'modulo2.js', 'modulo3.js', 'modulo4.js', 'modulo5.js', 'modulo6.js'];
 
 function resolveChecks(rawArgs) {
   const filtered = rawArgs.filter((arg) => !arg.startsWith('-'));
@@ -294,6 +300,7 @@ Variables de entorno opcionales:
   console.log(`  Gateway: ${c.white}${DEFAULT_URLS.gateway}${c.reset}`);
   console.log(`  Modulo1: ${c.white}${DEFAULT_URLS.modulo1}${c.reset} | Modulo2: ${c.white}${DEFAULT_URLS.modulo2}${c.reset}`);
   console.log(`  Modulo3: ${c.white}${DEFAULT_URLS.modulo3}${c.reset} | Modulo4: ${c.white}${DEFAULT_URLS.modulo4}${c.reset}`);
+  console.log(`  Modulo5: ${c.white}${DEFAULT_URLS.modulo5}${c.reset} | Modulo6: ${c.white}${DEFAULT_URLS.modulo6}${c.reset}`);
   console.log(`${c.cyan}------------------------------------------------------------${c.reset}\n`);
 
   const runner = new SmokeRunner();

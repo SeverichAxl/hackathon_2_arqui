@@ -1,29 +1,47 @@
-# Diagrama C4 – Nivel 1: Contexto del Sistema
+# Diagrama C4 – Nivel 1: Contexto del Sistema (**UrbanFlow Technologies**)
 
-> **Responsable:** Elias (Informe técnico / Arquitectura)
-> **Instrucciones:** Renombrar los nombres entre corchetes con el dominio del kata asignado en el minuto 0–15.
+> **Responsable:** Axl (Arquitecto)
+> Alineado con `c4.puml` / `workspace.dsl` y los 6 grupos de usuarios + auditor regulador del kata.
 
 ```mermaid
-flowchart TD
-    subgraph Usuarios["Actores / Usuarios"]
-        U1["👤 Usuario Principal<br>[Estudiante / Paciente / Ciudadano]"]
-        U2["👤 Usuario Operativo / Profesional<br>[Profesor / Médico / Conductor]"]
-        U3["👤 Auditor / Regulador Estatal<br>[Auditoría y Fiscalización]"]
+flowchart LR
+    subgraph Actores["Usuarios y Actores del Ecosistema"]
+        C["Ciudadano (3.2M usuarios)"]
+        D["Conductor de Bus (~4.500)"]
+        O["Operador Centro de Control (~200, 24/7)"]
+        P["Proveedor Movilidad (Scooters, Bicis, Carpooling)"]
+        A["Autoridad Municipal / Analista Urbano"]
+        R["Auditor Ente Regulador Nacional"]
     end
 
-    subgraph Sistema["Límite del Sistema"]
-        SYS["💻 Plataforma Central Microservicios<br>[FrogSoft / MediConnect / UrbanFlow]<br>Gestiona flujos de negocio, eventos y auditoría inmutable"]
+    subgraph Core["Sistema Principal"]
+        UF["UrbanFlow Plataforma Inteligente de Movilidad Urbana"]
     end
 
-    subgraph Legados["Sistemas Externos y Legados"]
-        EXT1["🏛️ Sistema Legado Estatal / Base<br>[LMS Mainframe / Registro Civil COBOL / NTCIP 4G]"]
-        EXT2["🌐 Servicio Externo Especializado<br>[TurnItIn / Laboratorios Clínicos / Data Lake S3]"]
+    subgraph Externos["Sistemas Externos e Infraestructura Legada"]
+        SEM["Semaforos Inteligentes NTCIP (Red 4G privada, max 256 B, bidireccional)"]
+        GPS["Flota GPS Buses y Metro (Tiempo real)"]
+        EMG["Despacho de Emergencias (Ambulancias, Bomberos, Policia)"]
+        VAL["Validadores Fisicos NFC y Lectores QR"]
+        FIN["Entidades Financieras (Cobros y Liquidaciones)"]
+        S3["Data Lake Alcaldia AWS S3 (Historico 10 anios)"]
+        EXT["APIs Externas de Flota Compartida"]
+        PUSH["Proveedores Push FCM / APNs"]
     end
 
-    U1 -->|Usa la plataforma vía Web/Móvil| SYS
-    U2 -->|Gestiona operaciones y atenciones| SYS
-    U3 -->|Audita trazabilidad e informes regulatorios| SYS
+    C -->|"Planifica rutas, paga NFC/QR/App, reserva y recibe alertas"| UF
+    D -->|"Recibe ordenes de re-enrutamiento y confirma ACK"| UF
+    O -->|"Monitorea trafico e interviene semaforos/desvios"| UF
+    P -->|"Gestiona disponibilidad y estado de flota"| UF
+    A -->|"Consulta KPIs en tiempo real (flujo, puntualidad, CO2)"| UF
+    R -->|"Audita trazabilidad trimestral (re-rutas y tarifas)"| UF
 
-    SYS -->|Consulta solo lectura o sincronización| EXT1
-    SYS -->|Intercambio de datos / eventos| EXT2
+    GPS -->|"Envia telemetria GPS (MQTT/HTTPS)"| UF
+    EMG -->|"Reporta posicion de emergencia (HTTPS)"| UF
+    VAL -->|"Envia validaciones de viaje"| UF
+    UF <-->|"Comandos prioridad y ACK de fase (NTCIP <= 256 B)"| SEM
+    UF <-->|"Autorizacion de cobros y liquidaciones (HTTPS)"| FIN
+    UF <-->|"Lee historico 10 anios y escribe viajes anonimizados (S3 API)"| S3
+    UF <-->|"Estado de unidades y desbloqueo remoto (HTTPS)"| EXT
+    UF -->|"Notificaciones push personalizadas"| PUSH
 ```

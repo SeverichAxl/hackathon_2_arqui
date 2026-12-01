@@ -1,0 +1,159 @@
+%% Servicios: trip-service (trip-db: PostgreSQL + Redis) y payment-service (payment-db: PostgreSQL)
+%% Son DOS bases distintas. Entre ambos grupos NO hay FK: solo referencias logicas y eventos Kafka.
+%% v2:
+%%  - VIAJE/TRAMO_VIAJE salen de payment y pasan a trip-service (el viaje activo tambien lo usan notificaciones y privacidad).
+%%  - Privacidad: UBICACION_VIVA en Redis con TTL, se purga al finalizar; VIAJE_ANONIMIZADO es lo unico que sale hacia el lake.
+%%  - Pagos: el costo se calcula por tramo (CARGO_TRAMO) y admite varias reglas de combinacion por viaje.
+%%  - TARIFA y REGLA_COMBINACION son inmutables y versionadas (un cambio inserta version nueva y cierra la anterior).
+%%    Se elimina TARIFA_HISTORIAL: el historial son las versiones + audit-service.
+%%  - evento_auditoria_id lo genera el productor (outbox); no hay callback desde audit-service.
+erDiagram
+    %% ---------- trip-service ----------
+    VIAJE ||--|{ TRAMO_VIAJE : "se_compone_de"
+    VIAJE ||--o{ UBICACION_VIVA : "reporta (Redis, TTL)"
+
+    %% ---------- payment-service ----------
+    MONEDERO ||--o{ MEDIO_PAGO : "vincula"
+    MONEDERO ||--o{ TRANSACCION : "registra"
+    MEDIO_PAGO |o--o{ TRANSACCION : "usado_en"
+    MEDIO_PAGO ||--o{ VALIDACION : "genera"
+    VALIDACION |o--o| CARGO_TRAMO : "origina"
+    TARIFA ||--o{ CARGO_TRAMO : "aplica_a"
+    REGLA_COMBINACION |o--o{ CARGO_TRAMO : "descuenta"
+    ENTIDAD_FINANCIERA ||--o{ LIQUIDACION : "recibe"
+    LIQUIDACION |o--o{ TRANSACCION : "agrupa"
+
+    VIAJE {
+        uuid id PK
+        uuid ciudadano_id "ref logica a identity"
+        varchar estado "PLANIFICADO, ACTIVO, FINALIZADO, CANCELADO"
+        timestamp inicio
+        timestamp fin
+        decimal costo_total "proyeccion, se actualiza con evento CobroViajeConfirmado de payment"
+        decimal co2_gramos
+        timestamp ubicacion_purgada_en "null mientras ACTIVO; se llena al finalizar"
+    }
+    TRAMO_VIAJE {
+        uuid id PK
+        uuid viaje_id FK
+        varchar modo "BUS, METRO, SCOOTER, BICI, CARPOOL, CAMINATA"
+        uuid linea_id "ref logica a route, null en SCOOTER/BICI/CAMINATA"
+        uuid uso_ref_id "ref logica: validacion_id (payment) o reserva_id (micromob)"
+        timestamp inicio
+        timestamp fin
+        int distancia_m
+        decimal co2_gramos
+    }
+    UBICACION_VIVA {
+        uuid viaje_id PK, FK
+        timestamp ts PK
+        float lat
+        float lon
+        int ttl_seg "Redis: se elimina al finalizar el viaje"
+    }
+    VIAJE_ANONIMIZADO {
+        uuid viaje_anon_id PK "aleatorio, NO derivable de VIAJE.id; sin ciudadano_id"
+        varchar origen_geohash "precision limitada + ruido (privacidad diferencial)"
+        varchar destino_geohash
+        varchar modos "ej: BUS+METRO"
+        int duracion_seg
+        decimal co2_gramos
+        float epsilon "presupuesto de privacidad aplicado"
+        int k_min "minimo de viajes por celda para publicar"
+        timestamp anonimizado_en
+    }
+
+    MONEDERO {
+        uuid id PK
+        uuid ciudadano_id UK
+        decimal saldo_cache "derivado; la fuente de verdad es TRANSACCION"
+        varchar moneda
+        timestamp actualizado_en
+    }
+    MEDIO_PAGO {
+        uuid id PK
+        uuid monedero_id FK
+        varchar tipo "NFC, APP, QR"
+        varchar identificador_hash
+        varchar estado
+    }
+    VALIDACION {
+        uuid id PK
+        uuid medio_pago_id FK
+        uuid linea_id "ref logica"
+        uuid vehiculo_id "ref logica"
+        uuid parada_id "ref logica"
+        varchar resultado "ACEPTADA, RECHAZADA"
+        timestamp ts
+    }
+    CARGO_TRAMO {
+        uuid id PK
+        uuid tramo_id UK "ref logica a trip-service"
+        uuid viaje_id "ref logica"
+        uuid tarifa_id FK "version vigente al momento del cobro"
+        uuid regla_id FK "nullable, regla de transbordo aplicada a este tramo"
+        uuid validacion_id FK "nullable"
+        varchar uso_externo_id "nullable, ej: reserva de scooter"
+        decimal monto_bruto
+        decimal descuento_aplicado
+        decimal monto_neto
+        timestamp calculado_en
+    }
+    TRANSACCION {
+        uuid id PK
+        uuid monedero_id FK
+        uuid medio_pago_id FK "nullable (cobro contra saldo)"
+        uuid viaje_id "ref logica, null en RECARGA"
+        uuid liquidacion_id FK "nullable"
+        varchar tipo "COBRO, RECARGA, REEMBOLSO"
+        decimal monto
+        varchar estado "PENDIENTE, CONFIRMADA, FALLIDA"
+        varchar referencia_externa "autorizacion del banco, para conciliacion"
+        varchar idempotency_key UK
+        timestamp creado_en
+    }
+    TARIFA {
+        uuid id PK
+        varchar modo
+        decimal tarifa_base
+        varchar moneda
+        int version "UK con modo"
+        timestamp vigente_desde
+        timestamp vigente_hasta "null = vigente"
+        uuid creado_por "ref logica a usuario"
+        varchar motivo
+        uuid evento_auditoria_id UK "UUID generado por payment via outbox"
+    }
+    REGLA_COMBINACION {
+        uuid id PK
+        varchar modo_origen
+        varchar modo_destino
+        decimal descuento_pct
+        int ventana_minutos "transbordo"
+        int version
+        timestamp vigente_desde
+        timestamp vigente_hasta "null = vigente"
+        uuid creado_por "ref logica a usuario"
+        uuid evento_auditoria_id UK
+    }
+    ENTIDAD_FINANCIERA {
+        uuid id PK
+        varchar nombre
+        varchar codigo UK
+        varchar endpoint_integracion
+    }
+    LIQUIDACION {
+        uuid id PK
+        uuid entidad_financiera_id FK
+        varchar periodo
+        decimal total
+        varchar estado
+    }
+    OUTBOX_EVENTO {
+        uuid id PK "se publica como evento_origen_id en Kafka"
+        varchar tipo "TARIFA_CREADA, REGLA_CREADA, VALIDACION_REGISTRADA, CARGO_CONFIRMADO"
+        uuid agregado_id
+        jsonb payload
+        timestamp creado_en
+        timestamp publicado_en "null hasta que el relay lo publica"
+    }

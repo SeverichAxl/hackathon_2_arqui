@@ -1,26 +1,28 @@
 # AGENTS.md – ms-modulo1 · **ms-rutas**
 
-**Dueño:** Jean · **Rol:** Dev Backend · **MVP 1 (60%) – Inciso I**
-**Puerto:** `3001` · **BD:** `db_modulo1` · **modelo de grafo** (tablas `Nodo` = parada/estación, `Arista` = tramo con modo, minutos, costo, distancia). En producción: Neo4j (ADR).
-**Gateway del front:** `/api/m1` · **Contrato:** [`contracts/modulo1.md`](../../contracts/modulo1.md) (lo escribe Axl)
+**Dueño Backend:** Jean · **Dueña Frontend:** Luciana (`apps/web/app/modulo1`) · **MVP 1 (60%) – Inciso I + Privacidad de Viaje**
+**Puerto:** `3001` · **BD:** `db_modulo1` · **Modelo de Grafo** (`Nodo` = parada/estación/zona, `Arista` = tramo dirigido multimodal; Neo4j en producción AWS, ADR 003).
+**Gateway del front:** `/api/m1` · **Contrato oficial:** [`contracts/modulo1.md`](../../contracts/modulo1.md) · **ER de referencia:** `docs_referenciales/03_catalogo_rastreo.mmd` y `02_viajes_pagos.mmd`.
 
 ## Qué es este servicio (kata UrbanFlow)
-**Planificación de rutas multimodales** (bus + metro + scooter + caminata) con estimación de **tiempo, costo y huella de CO₂** por opción. Es el servicio central de la red: paradas, líneas y tramos.
+**Planificación de rutas multimodales** (`BUS`, `METRO`, `SCOOTER`, `BICI`, `CARPOOL`, `CAMINATA`) con cálculo de **tiempo, costo y huella de CO₂** (y ahorro frente a auto particular `170 g/km`), más gestión del ciclo del viaje (`iniciar` → `finalizar`) aplicando **privacidad diferencial / anonimización** al concluir el viaje.
 
-## Modelo propuesto (ajustar al contrato)
-`Nodo` (código, nombre, tipo BUS/METRO/SCOOTER/CICLOVIA, lat, lng, activo) · `Arista` (origenId, destinoId, modo, minutos, costoBs, distanciaKm, activo) · `PlanRuta` (histórico de consultas)
+## Entidades del contrato (`contracts/modulo1.md`)
+- `Nodo` (`codigo`, `nombre`, `tipo`: `PARADA | ESTACION | INTERSECCION | ZONA_MICROMOVILIDAD`, `corredor`, `lat`, `lng`, `activo`)
+- `Arista` (`origenId`, `destinoId`, `modo`, `lineaCodigo`, `distanciaKm`, `minutosBase`, `costoBaseBs`, `factorCo2GKm`, `penalizacionMin`, `activo`)
+- `PlanRuta` (`origenId`, `destinoId`, `criterio`: `TIEMPO | COSTO | CO2`, `estado`: `PLANIFICADO | ACTIVO | FINALIZADO`, `ciudadanoRef`, `origenGeohashAnonimo`, `destinoGeohashAnonimo`, `modosUsados`, `tiempoTotalMin`, `costoTotalBs`, `co2EmitidoG`, `co2EvitadoG`, `opcionesJson`, `ubicacionPurgadaEn`)
 
-## Endpoints propuestos
-`GET/POST/PATCH /nodos`, `PATCH /nodos/:id/baja` · `GET/POST /aristas` · **`POST /rutas/planificar`** `{origenId, destinoId, criterio: TIEMPO|COSTO|CO2}` → 3 opciones ordenadas · `GET /rutas/historial` · `GET /stats`
+## Endpoints clave a implementar
+- `GET/POST/PATCH /nodos`, `PATCH /nodos/:id/baja`
+- `GET/POST /aristas`, `PATCH /aristas/:id/baja`
+- **`POST /rutas/planificar`** `{ origenId, destinoId, criterio, ciudadanoRef? }` → devuelve hasta 3 opciones (óptima en tiempo, costo y CO₂) con Dijkstra en TypeScript excluyendo `activo = false`.
+- **`POST /rutas/:id/iniciar`** y **`PATCH /rutas/:id/finalizar`** → al finalizar, purga `ciudadanoRef = null`, marca `ubicacionPurgadaEn` y guarda solo `origenGeohashAnonimo` / `destinoGeohashAnonimo` (RNF privacidad diferencial).
+- **`GET /rutas/alternativa?origenId=&destinoId=&evitarCorredor=`** → consultado por `ms-modulo5` (`ms-congestion`) para re-enrutar buses en `< 10 s`.
+- `GET /rutas/historial`, `GET /stats`, `POST /eventos` (ya incluido en `src/eventos`), `GET /health`.
 
-## Regla de negocio (en el backend)
-Dijkstra sobre el grafo en TypeScript (sin librerías). CO₂ por modo (ej. bus 80 g/km, metro 30, scooter 10, caminata 0; auto 170 como referencia para 'CO₂ evitado'). Excluir aristas con `activo=false` (desvíos).
-
-## Eventos (Kafka / Redpanda)
-Consume `bus.reenrutado` (opcional, para marcar tramos desviados). No publica.
-
-Tópicos del sistema: `bus.retraso`, `semaforo.comando`, `bus.reenrutado`, `tarifa.cambiada`, `pago.realizado`, `notificacion.enviada`.
-Si Kafka no está operativo a las 19:15 → **Plan B**: el productor hace `POST /eventos` por HTTP al consumidor (mismo formato de mensaje) y el ADR lo documenta.
+## Eventos (Kafka / Redpanda + Plan B HTTP en `src/eventos`)
+- Usa `EventosService` (`src/eventos/eventos.service.ts`) que soporta Kafka (`localhost:9092`) y fallback automático por HTTP (`POST /eventos`).
+- Consume `bus.reenrutado` (penaliza o desactiva aristas del corredor afectado) y `tarifa.cambiada` (opcional).
 
 ## Comandos
 ```powershell
@@ -32,27 +34,14 @@ npx prisma studio
 ```
 
 ## Reglas para el asistente de IA
-- Lee también el [`AGENTS.md` raíz](../../AGENTS.md) y el [plan](../../PLAN_HACKATHON.md).
-- **Solo edita archivos dentro de esta carpeta.** Nada de `apps/web`, otros servicios, `docker-compose.yml` ni `services/ms-template`.
-- Respeta `contracts/modulo1.md`; si hay que cambiarlo, avisa para que Axl lo acuerde.
-- No instales dependencias nuevas sin confirmación (`kafkajs` lo aprueba el equipo una sola vez, para todos).
-- BD propia; datos de otros servicios **solo por HTTP o eventos**, nunca leyendo otra BD.
-- Validaciones con `class-validator`; errores con excepciones de Nest y mensajes en español.
+- Lee el [`AGENTS.md` raíz](../../AGENTS.md), [`PLAN_HACKATHON.md`](../../PLAN_HACKATHON.md) y **respeta estrictamente [`contracts/modulo1.md`](../../contracts/modulo1.md)**.
+- **Solo edita archivos dentro de `services/ms-modulo1/`.**
+- No instales dependencias nuevas sin confirmación. No hagas commit/push salvo que el usuario lo pida.
 - Baja lógica (`activo = false`), nunca borrado físico.
-- Tras cambiar `prisma/schema.prisma`: `npm run db:setup` y seed realista (montos en Bs).
-- Verificar: `npm run build` sin errores y endpoints probados en `http://localhost:3001/docs`.
-- Al hacer el PR, pasar a Elias endpoints + regla para el informe técnico.
+- Verificar antes de terminar: `npm run build` sin errores y endpoints visibles en `http://localhost:3001/docs`.
 
-## Hitos (hora real, hackathon 18:30–20:45)
-| Hora | Qué |
-|---|---|
-| 18:45–19:00 | Setup, modelo Nodo/Arista, seed de red (≈15 paradas, 3 modos) |
-| 19:00–19:25 | `POST /rutas/planificar` + CRUD → **PR 19:25** |
-| 19:30 | → pasa a `ms-modulo5` (congestión) |
-
-## Mis tareas
-- [ ] Modelo Prisma según contrato
-- [ ] Endpoints y regla de negocio
-- [ ] Eventos publicados / consumidos
-- [ ] `GET /stats` para el Dashboard
-- [ ] Seed realista
+## Mis tareas (Jean)
+- [ ] Reemplazar/ampliar `prisma/schema.prisma` con `Nodo`, `Arista`, `PlanRuta` y seed realista (~12–15 paradas y tramos multimodales en Bs)
+- [ ] Implementar Dijkstra multimodal en `POST /rutas/planificar` y `GET /rutas/alternativa`
+- [ ] Implementar anonimización en `PATCH /rutas/:id/finalizar`
+- [ ] Exponer `GET /stats` con `co2EvitadoTotalG` y rutas por modo para el Panel de Analítica
