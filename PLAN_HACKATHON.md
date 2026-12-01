@@ -1,256 +1,208 @@
-# Plan de Implementación GENÉRICO – 2do Hackathon Kata Arquitectónico (2 horas)
+# Plan de Implementación – Hackathon 3er Parcial · Kata **UrbanFlow Technologies**
 
-> Plan **independiente del dominio** para un kata con: **4 a 6 módulos MVP con ponderación acumulativa** (ej. 60/70/80/100% + bonus), **BD relacional**, **microservicios**, **"capa de presentación con impacto"** e **informe** según `FormatoDocumento.docx` (misma estructura que el *Informe del 1er Hackathon*).
-> El esqueleto ya está listo en este repositorio. El día de la hackathon **no se crea nada desde cero**: se adapta.
+> **Kata:** Plataforma Inteligente de Movilidad Urbana (buses, metro, scooters, carpooling, semáforos inteligentes) para una metrópolis de +5 M de habitantes.
+> **Fecha:** 01/12/2026 · **Horario:** 18:30 – 20:45 (**2 h 15 min**) · Retrospective opcional: 03/12/2026.
+> **Arquitectura obligatoria:** microservicios + **event streaming (Kafka o similar)** + **una BD por servicio con persistencia políglota** (time-series para telemetría, relacional para pagos, grafo para rutas).
 
 **Frontend solo Luciana y Axl · Backend solo Jean, Laura y Elias.**
 
-**Equipo:** Jean (Dev backend) · Laura (Dev backend) · Elias (Dev backend + informe técnico) · Luciana (Scrum Master + Frontend + informe de gestión) · Axl (Arquitecto + contratos + Frontend/Integrador)
+**Equipo:** Jean (Dev backend) · Laura (Dev backend) · Elias (Dev backend + informe técnico) · Luciana (Scrum Master + Frontend + informe de gestión) · Axl (Arquitecto + contratos + Kafka/Docker + Frontend/Integrador)
 
 ---
 
-## 1. Patrón de los katas
+## 1. MVPs del kata y ponderación
 
-| Elemento del enunciado | Qué hacemos |
-|---|---|
-| Módulos con **ponderación acumulativa** | Se entrega en orden 1 → 2 → 3 → 4 (→ 5 → 6). Nunca se integra el siguiente si el anterior no funciona. |
-| Módulo 1 = **entidad central** (alta / modificación / baja) | `ms-modulo1` es el servicio maestro; los demás le consultan por HTTP. |
-| Módulos 2–3 con **regla de negocio** | La regla va en el **backend** y se **muestra en la UI** (badge, alerta, botón deshabilitado). |
-| Último módulo **genera y almacena** algo | `POST /generar` + histórico + vista imprimible. |
-| "No pueden ser básicos / impacto" | Dashboard con KPIs y gráfico, tablas con búsqueda, diálogos, toasts (ya incluidos en el esqueleto). |
-| BD relacional + microservicios | PostgreSQL, **una BD por servicio**, API Gateway (rewrites de Next.js), REST entre servicios. |
-| "Documentado según desafíos anteriores" | Informe con la plantilla: Luciana (gestión), Axl (arquitectura), Elias (ejecución técnica). |
+| MVP | Incisos | Qué pide | Peso |
+|---|---|---|---|
+| **1** | I, II, III | Rutas multimodales (tiempo, costo, CO₂) · rastreo GPS en tiempo real con llegadas exactas · pago unificado NFC/App/QR según combinación de modos | **60 %** |
+| **2** | IV, V | Semáforos inteligentes con prioridad a buses con retraso > 5 min y emergencias · scooters/bicis: disponibilidad, reservas, desbloqueo, daños | **70 %** |
+| **3** | VI, VII, VIII | Predicción de congestión a 30 min + re-enrutamiento automático notificando conductores · notificaciones push al ciudadano · panel de KPIs (flujo por corredor, puntualidad, emisiones evitadas, ocupación) | **80 %** |
+| **4** | Contexto b) | Trazabilidad completa de re-enrutamientos y cambios de tarifa para el ente regulador | **100 %** |
+
+> "Los MVPs no pueden ser básicos: complejidad media" → cada servicio tiene **regla de negocio real + evento Kafka + `/stats`**, no solo CRUD.
 
 ---
 
-## 2. Stack tecnológico (ya instalado en el repo)
+## 2. Arquitectura: **6 microservicios** + front/gateway + bus de eventos
+
+| # | Servicio (carpeta) | Nombre | MVP | Persistencia (políglota) | Puerto | Back | Front |
+|---|---|---|---|---|---|---|---|
+| 1 | `ms-modulo1` | **ms-rutas** – red de transporte y planificador multimodal | 1 (I) | **Grafo** (nodos/aristas en Postgres + Dijkstra; Neo4j en producción, ADR) | 3001 | Jean | Luciana |
+| 2 | `ms-modulo2` | **ms-transporte** – telemetría GPS, llegadas y semáforos | 1 (II) + 2 (IV) | **Time-series** (`PosicionGPS` por `vehiculoId, ts`; TimescaleDB) | 3002 | Elias | Axl |
+| 3 | `ms-modulo3` | **ms-pagos** – medios de pago, tarifas y cobro multimodal | 1 (III) | **Relacional** ACID (Postgres) | 3003 | Laura | Luciana |
+| 4 | `ms-modulo4` | **ms-movilidad** – scooters y bicis compartidas | 2 (V) | Relacional (Postgres) | 3004 | Laura | Axl |
+| 5 | `ms-modulo5` | **ms-congestion** – predicción, re-enrutamiento y notificaciones | 3 (VI, VII) | Relacional (Postgres) | 3005 | Jean | Axl |
+| 6 | `ms-modulo6` | **ms-auditoria** – trazabilidad regulatoria | 4 | **Append-only** con hash encadenado | 3006 | Elias | Luciana |
+| — | `apps/web` | **API Gateway** (rewrites `/api/m1..m6`) + UI + **Panel de analítica (VIII)** | 3 (VIII) | — (agrega `/stats` de cada servicio) | 3000 | — | Luciana |
+| — | `docker-compose` | **Kafka (Redpanda)** + Postgres/TimescaleDB | — | — | 9092 / 5433 | Axl | — |
+
+> Las carpetas se mantienen como `ms-moduloX` (no romper scripts, gateway ni smoke); el nombre real va en Swagger, `lib/modules.ts` y el informe.
+> Cada servicio tiene su `AGENTS.md` con modelo, endpoints, regla y eventos propuestos.
+
+### Flujo de eventos (Kafka)
+```
+ms-transporte ──bus.retraso──► ms-congestion ──bus.reenrutado──► ms-auditoria
+      │                              │                       └──► ms-transporte / ms-rutas
+      └─semaforo.comando (≤256 B)    └─notificacion.enviada (conductor / ciudadano)
+ms-pagos ──tarifa.cambiada──► ms-auditoria        ms-pagos ──pago.realizado──► (analítica)
+```
+**Flujo crítico (diagrama de secuencia obligatorio):** GPS → retraso > 5 min → `bus.retraso` → predicción/re-enrutamiento (< 10 s) → prioridad semáforo + notificación a conductor y ciudadanos → `bus.reenrutado` → registro de auditoría con hash.
+
+### Decisiones clave (ADRs que redacta Axl)
+| ADR | Decisión | Por qué |
+|---|---|---|
+| 001 | Microservicios + Database per Service | Exigido; escalado independiente en hora pico |
+| 002 | **Kafka (Redpanda en local)** para eventos | 50 000 ev/s, desacople, reproceso; Redpanda = Kafka-compatible en 1 contenedor |
+| 003 | Persistencia políglota: TimescaleDB (telemetría), Postgres (pagos), grafo (rutas; Neo4j en nube) | Exigido; modelo grafo en tablas por tiempo de hackathon |
+| 004 | Auditoría append-only con hash encadenado | Trazabilidad regulatoria e inmutabilidad |
+| 005 | Adaptador NTCIP con mensajes ≤ 256 bytes | Semáforos de 20 años sobre 4G privada |
+| 006 | Anonimización de ubicación al finalizar el viaje | Privacidad diferencial (RNF) |
+| 007 | Despliegue en AWS (EKS/MSK/RDS/Timestream/S3 data lake) | Disponibilidad 99.95 %, data lake ya contratado |
+
+### Decisiones técnicas a confirmar al inicio (18:30–18:45)
+- [ ] **`kafkajs`** como única dependencia nueva para todos los servicios (regla: no instalar sin acuerdo). Axl la agrega/valida y avisa.
+- [ ] Imagen Postgres → **`timescale/timescaledb:latest-pg16`** (compatible con Prisma) y contenedor **Redpanda** en `docker-compose.yml` (Axl).
+- [ ] **Plan B si Kafka falla a las 19:15:** cada productor hace `POST /eventos` por HTTP al consumidor con el mismo formato; se documenta en el ADR 002.
+
+---
+
+## 3. Stack
 
 | Capa | Tecnología |
 |---|---|
 | Frontend | Next.js 15 + React + TypeScript + Tailwind + shadcn/ui, `recharts`, `sonner`, `react-hook-form` + `zod` |
 | API Gateway | `rewrites` de Next.js: `/api/m1..m6/*` → `:3001..3006` |
-| Backend | NestJS, una app por módulo, Swagger en `/docs`, `/health` |
-| ORM | Prisma (`npm run db:setup` = crear tablas + seed) |
-| BD | PostgreSQL 16 en Docker (puerto **5433** del host), `db_modulo1..6` |
-| Pruebas rápidas | `npm run smoke` (raíz) tras cada merge |
-| Repo | Monorepo GitHub, una carpeta por servicio |
-
-**Puertos:** web `3000` · ms-modulo1..6 `3001–3006` · Postgres `5433`.
+| Backend | NestJS, Prisma, Swagger `/docs`, `/health`, `kafkajs` |
+| Eventos | Redpanda (Kafka API) en Docker, `:9092` |
+| BD | Postgres 16 / TimescaleDB en Docker (`:5433`), `db_modulo1..6` |
+| Pruebas | `npm run smoke` tras cada merge |
 
 ---
 
-## 3. Roles
+## 4. Roles
 
-| Persona | Rol | Código | Informe |
-|---|---|---|---|
-| **Jean** | Dev Backend | `ms-modulo1` (crítico) → `ms-modulo4` | Pasa a Elias endpoints/reglas de m1 y m4 |
-| **Laura** | Dev Backend | `ms-modulo2` → apoyo back de `ms-modulo4` (cálculos, reglas, seed, pruebas) | Pasa a Elias endpoints/reglas de m2 |
-| **Elias** | Dev Backend + informe técnico | `ms-modulo3` (→ `ms-modulo5` si existe) | **Fase de Ejecución técnica** (ver 3.1) |
-| **Luciana** | Scrum Master + Frontend + informe de gestión | Pantallas m1, m2 y Dashboard | **Todo el informe salvo arquitectura y ejecución técnica** + PDF final |
-| **Axl** | Arquitecto + Frontend / Integrador | **Contratos de todos los módulos**, setup e identidad visual del front, pantallas m3 y m4, merges, demo | **Arquitectura** |
-
-### 3.0 Reparto del frontend (solo Luciana y Axl)
-| Área | Archivos | Dueño | Cuándo |
-|---|---|---|---|
-| Setup inicial del front (`npm install`, compila, rutas base) | `apps/web` | **Axl** | antes / 0:15–0:30 |
-| Nombre del sistema, títulos, iconos de módulos | `lib/modules.ts` | **Axl** | 0:15–0:30 |
-| **Paleta de colores y tema** (variables, tipografía, modo oscuro) | `app/globals.css` | **Axl** | 0:30–0:45 |
-| Identidad visual: logo, favicon, nombre en header | `app/favicon.ico`, `components/layout/*` | **Axl** | 0:30–0:45 |
-| Layout, sidebar, header, API Gateway | `app/layout.tsx`, `components/layout/*`, `next.config.ts` | **Axl** | ya listo / ajustes |
-| **Pantalla de inicio = Dashboard** (KPIs + gráfico) | `app/page.tsx` | **Luciana** | 1:15–1:30 |
-| **Login / selección de rol** (si el kata lo pide, ligado a m1) | `app/login/` | **Luciana** | tras m1 |
-| Pantallas m1 y m2 | `app/modulo1/`, `app/modulo2/` | **Luciana** | 0:30–1:10 |
-| Pantallas m3 y m4 (y m5/m6 si existen) | `app/modulo3/`, `app/modulo4/`… | **Axl** | 0:30–1:30 |
-
-> La paleta se define **una sola vez** en `globals.css` antes de las 0:45: nadie pone colores sueltos en las pantallas.
-
-> Si el kata trae 5 módulos, `ms-modulo5` lo toma Elias; si trae 6, `ms-modulo6` lo toma quien termine primero (Jean o Laura). Si trae 3, Jean y Laura comparten el último.
-
-### 3.1 Reparto del informe (basado en la estructura del Informe del 1er Hackathon)
-
-Google Docs, cada uno en sus secciones → sin choques.
-
-#### Luciana – planificación, gestión y cierre
-| Sección | Contenido | Hackathon 1 (referencia) |
+| Persona | Código | Informe |
 |---|---|---|
-| **Adaptación del kata al plan de implementación** | Tabla módulo del kata → servicio → entidad → regla → dueño back/front; ponderación | Tabla de mapeo de módulos |
-| **1.1 Acta de constitución** | Título, fecha, patrocinador, gerente, descripción, objetivo general, **requisitos de alto nivel**, conformación del equipo, riesgos iniciales | Igual |
-| **1.2 Visión del proyecto** | Descripción, necesidad del negocio, identificación y formulación del problema, objetivos general y específicos, **alcances y límites** | Igual |
-| **Requerimientos funcionales por módulo** | RF-XX agrupados por módulo (qué debe hacer cada servicio) | Dentro de alcances / backlog |
-| **Requerimientos no funcionales** | Rendimiento, seguridad (cifrado, bloqueo), disponibilidad, usabilidad, mantenibilidad, BD por servicio | Dentro de alcances |
-| **1.3 Product Backlog** | **Historias de usuario** (Como… quiero… para…) con criterios de aceptación, story points y **priorización** (épicas por módulo) | HU-01 a HU-25 |
-| **2.1 Planificación** | Selección de elementos del backlog, objetivo del sprint, estimación de capacidad | Igual |
-| **2.2 Plan de sprints** | Tareas y subtareas por sprint, tablero de seguimiento (captura del Kanban) | Igual |
-| **2.3 Cronograma de lanzamiento** y **2.4 Normas del equipo** | Hitos por minuto (sección 6 de este plan), normas de Git y trabajo | Igual |
-| **3.1 Sprint Planning** | Por sprint: objetivo, HU seleccionadas, SP, entregables clave, responsables | Sprint 1 (75%) y Sprint 2 (100% + bonus) |
-| **3.2 Informe de Dailys** | Bloques de control: qué hizo, qué hará, impedimentos/soluciones por integrante (lo recoge en cada check de 15 min) | Bloques 1–3 por sprint |
-| **4. Cierre – Conclusiones** | Conclusiones del equipo | Igual |
-| **5. Bibliografía** | Link de GitHub, documentación de NestJS/Prisma/Next.js | Igual |
-| **6. Anexos – capturas de pantallas** | Capturas del front funcionando (login, dashboard, cada módulo, comprobantes) | 6.1 Capturas de funcionamiento |
-| **Revisión final y PDF** | Unificar formato, índice, exportar y entregar | — |
+| **Jean** | `ms-rutas` (MVP1) → `ms-congestion` (MVP3) | Pasa a Elias endpoints/reglas |
+| **Laura** | `ms-pagos` (MVP1) → `ms-movilidad` (MVP2) → apoyo m5/m6 | Pasa a Elias endpoints/reglas |
+| **Elias** | `ms-transporte` (MVP1 + semáforos MVP2) → `ms-auditoria` (MVP4) | **Ejecución técnica**, **diagrama de secuencia del re-enrutamiento**, **modelo de datos del data lake** |
+| **Luciana** | Front: Rutas, Pagos, **Panel de analítica (Dashboard = inicio)**, Auditoría | **Carátula con asistentes** + todo lo de gestión/planificación + PDF final |
+| **Axl** | Contratos (6), Kafka/Docker/TimescaleDB, setup y paleta del front, UI Transporte/Semáforos, Movilidad, Congestión/Notificaciones, merges, demo | **Arquitectura: C4, ADRs, diagrama de despliegue en nube** |
 
-#### Axl – arquitectura y contratos
+### 4.0 Reparto del frontend (solo Luciana y Axl)
+| Pantalla / área | Archivos | Dueño |
+|---|---|---|
+| Setup, nombres e iconos de los 6 módulos, paleta/tema, identidad visual, layout, gateway m5/m6 | `lib/modules.ts`, `app/globals.css`, `components/layout/*`, `next.config.ts` | **Axl** |
+| **Planificador de rutas** (origen/destino, criterio, 3 opciones con tiempo/costo/CO₂) | `app/modulo1/` | **Luciana** |
+| **Pagos** (medios de pago, recarga, cobrar viaje, historial, tarifas) | `app/modulo3/` | **Luciana** |
+| **Panel de analítica = pantalla de inicio** (KPIs: flujo por corredor, puntualidad, CO₂ evitado, ocupación) | `app/page.tsx` | **Luciana** |
+| **Auditoría** (línea de eventos, filtro, verificación de integridad, reporte trimestral imprimible) | `app/modulo6/` | **Luciana** |
+| **Transporte en tiempo real + semáforos** (llegadas por parada, retrasos, comandos) | `app/modulo2/` | **Axl** |
+| **Movilidad compartida** (mapa/lista de unidades, reservar, desbloquear, reportar daño) | `app/modulo4/` | **Axl** |
+| **Congestión y notificaciones** (predicciones, re-enrutamientos, bandeja de notificaciones) | `app/modulo5/` | **Axl** |
+
+### 4.1 Reparto del informe (estructura del Informe del 1er Hackathon + requisitos del kata)
+
+#### Luciana – gestión, planificación y cierre
 | Sección | Contenido |
 |---|---|
-| Contratos `contracts/moduloX.md` | Entidad, campos, endpoints, JSON de ejemplo (todos los módulos) |
-| Arquitectura | Estilo microservicios, Database per Service, API Gateway, comunicación REST, stack |
-| Diagramas | C4 contexto y contenedor, secuencia (de `docs/diagramas/*.md`, Mermaid) |
-| Decisiones (ADR) | Decisiones clave con `docs/adr-template.md` |
+| **Carátula** | Proyecto, equipo, **detalle de asistentes al hackathon** (exigido) |
+| Adaptación del kata al plan | Tabla MVP → servicio → persistencia → dueño (sección 2) |
+| 1.1 Acta de constitución | Título, fecha, patrocinador (Alcaldía), gerente, descripción, objetivos, requisitos de alto nivel, equipo, riesgos |
+| 1.2 Visión | Necesidad (congestión, contaminación, −30 % CO₂ en 3 años), problema, objetivos, alcances y límites |
+| Requerimientos funcionales | RF por MVP (I–VIII + auditoría) |
+| Requerimientos no funcionales | 50 000 ev/s, 99.95 %, re-enrutamiento < 10 s, privacidad diferencial, NTCIP 256 B, auditoría trimestral |
+| 1.3 Product Backlog | HU con criterios de aceptación, SP y priorización por MVP |
+| 2. Planificación | Sprint (objetivo, capacidad, tareas), tablero, cronograma, normas |
+| 3.1 Sprint Planning · 3.2 Dailys | Por bloque de 15 min (check de 1 min) |
+| 4. Conclusiones · 5. Bibliografía (link GitHub) · 6. Anexos (capturas del front) | — |
+| Revisión y PDF | Entrega 20:45 |
 
-#### Elias – ejecución técnica (nada de planificación)
-Por **cada microservicio** (m1 … m4/5/6), una subsección dentro de la **Fase de Ejecución**, tras los dailys (como en el Hackathon 1):
+#### Axl – arquitectura
+Contratos `contracts/modulo1..6.md` · **Diagramas C4** (contexto, contenedores, componentes) · **ADRs 001–007** · **Diagrama de despliegue en nube** (AWS: EKS, MSK, RDS, Timestream, Neptune/Neo4j, S3, API Gateway).
 
-| Contenido por microservicio | Hackathon 1 (referencia) |
-|---|---|
-| Descripción técnica: responsabilidad, puerto, BD propia, modelo Prisma (tablas y campos) | Esquemas `db_moduloX` |
-| **Tabla de endpoints** (Método · Ruta · Descripción) | Ej. `GET /proveedores`, `POST /transferencias`, `PATCH /prestamos/:id/aprobar` |
-| **Reglas de negocio implementadas** y sus validaciones / mensajes de error | Límite Bs 50.000, bloqueo por 3 intentos, cifrado scrypt |
-| Comunicación entre servicios (qué consulta a quién por HTTP, manejo de caídas/timeout) | Compensación/reverso con 503, timeout de 5 s |
-| Formatos generados (códigos, comprobantes) | `PAG-AAAAMMDD-0001`, código ACH |
-| **Evidencias de Swagger** (`http://localhost:300X/docs`): capturas de endpoints probados | "Evidencias de Swagger" por servicio |
-| **Pruebas**: casos verificados (éxito, error, regla violada) y resultado de `npm run smoke` | Suite de pruebas de pagos/transferencias |
-
-> Jean y Laura le pasan a Elias (por chat) endpoints y reglas de sus servicios **al hacer cada PR**, no al final.
-
----
-
-## 4. Estructura del repositorio
-
-```
-2do_Hackathon/
-├── apps/web/
-│   ├── lib/modules.ts          ← ÚNICO lugar para renombrar el dominio (Axl)
-│   ├── app/page.tsx            ← Dashboard (Luciana)
-│   ├── app/modulo1, modulo2    ← Luciana
-│   ├── app/globals.css         ← paleta y tema (Axl)
-│   ├── app/modulo3, modulo4    ← Axl
-│   └── components/shared/*     ← RegistrosCrud, FormDialog, KpiCard, PrintableDocument…
-├── services/
-│   ├── ms-template/            ← referencia, no tocar
-│   ├── ms-modulo1/             ← Jean
-│   ├── ms-modulo2/             ← Laura
-│   ├── ms-modulo3/             ← Elias
-│   ├── ms-modulo4/             ← Jean (Laura apoya)
-│   └── ms-modulo5, 6/          ← preparados de reserva (Axl), se usan solo si el kata los trae
-├── contracts/moduloX.md        ← contratos de API (Axl; se congelan al minuto 20)
-├── docs/diagramas, docs/adr    ← Axl
-├── docker-compose.yml, docker/ ← Axl
-└── README.md                   ← cómo levantar todo
-```
+#### Elias – ejecución técnica
+- Por cada microservicio: descripción, BD y tipo de persistencia, tabla de endpoints, reglas, eventos publicados/consumidos, evidencias Swagger, pruebas.
+- **Diagrama de secuencia del flujo de re-enrutamiento** (exigido).
+- **Modelo de datos del data lake** de analítica histórica (S3: zonas raw/curated, tablas de hechos `viajes`, `posiciones`, `congestion`, dimensiones `corredor`, `modo`, `tiempo`; particionado por fecha).
 
 ---
 
 ## 5. Git sin conflictos
 
-1. `main` protegida, requiere PR. **Solo Axl mergea.**
-2. Ramas por persona y carpeta: `feat/ms-modulo1`, `feat/web-modulo1`, …
-3. PRs **pequeños** cada 15–30 min. Se mergea si `npm run build` (front) / arranque del servicio + `npm run smoke` pasan: sin revisión manual larga.
-4. Antes del PR: `git pull --rebase origin main`.
-5. **Nadie instala dependencias nuevas** sin avisar (`package-lock.json` estable).
-6. Archivos compartidos (`lib/modules.ts`, layout, `next.config.ts`, Docker, contratos) → solo Axl.
-7. En `ms-modulo4` Jean es dueño del `schema.prisma` y del controller; Laura solo agrega archivos nuevos.
-8. El informe vive en **Google Docs**; Luciana, Axl y Elias escriben en secciones distintas.
+1. `main` protegida. **Solo Axl mergea.** Ramas `feat/ms-rutas`, `feat/web-pagos`, …
+2. PRs pequeños; se mergea si compila + `npm run smoke` pasa.
+3. `git pull --rebase origin main` antes del PR.
+4. Única dependencia nueva acordada: `kafkajs`. Nada más sin avisar.
+5. Archivos compartidos (`lib/modules.ts`, layout, `globals.css`, `next.config.ts`, Docker, contratos) → solo Axl.
 
 ### Orden de merge
-| # | Rama | Minuto | Motivo |
-|---|---|---|---|
-| 1 | Contratos + renombrado de dominio (Axl) | 0:25 | Base común |
-| 2 | `feat/ms-modulo1` (CRUD genérico adaptado) | 0:40 | Los demás dependen de él |
-| 3 | `feat/web-modulo1` | 0:55 | **Hito 1** (1:00) |
-| 4 | Módulo 2 (back + front) | 1:05 – 1:10 | Hito 2 |
-| 5 | Módulo 3 (back + front) | 1:10 – 1:15 | Hito 3 |
-| 6 | Módulo 4 (back 1:25 + front 1:30) | 1:30 | 100% |
-| 7 | Dashboard + pulido | 1:40 | Impacto |
-| — | **CODE FREEZE** | **1:45** | Solo fixes críticos |
+| # | Qué | Hora |
+|---|---|---|
+| 1 | Contratos + renombrado de dominio + Kafka/TimescaleDB + m5/m6 creados | 18:55 |
+| 2 | Back MVP1: rutas, transporte, pagos | 19:25 |
+| 3 | Front MVP1 → **HITO 60 %** | 19:30 |
+| 4 | Semáforos + movilidad (back + front) → **HITO 70 %** | 20:00 |
+| 5 | Congestión + notificaciones + panel de analítica → **HITO 80 %** | 20:10 |
+| 6 | Auditoría (back + front) → **HITO 100 %** | 20:25 |
+| — | **CODE FREEZE** | **20:30** |
 
 ---
 
-## 6. Cronograma cada 15 minutos
+## 6. Cronograma cada 15 minutos (hora real)
 
-> En cada marca de 15 min Luciana hace un **check de 1 minuto** (qué hice / qué haré / impedimentos) → alimenta el **Informe de Dailys**.
+> En cada marca de 15 min Luciana hace un **check de 1 min** (qué hice / qué haré / impedimentos) → Informe de Dailys.
 
-| Tiempo | Jean (m1 → m4) | Laura (m2 → m4) | Elias (m3 + inf. técnico) | Luciana (SM, front m1/m2/Dash, inf. gestión) | Axl (arquitecto, contratos, m3 UI, integrador) |
+| Hora | Jean | Laura | Elias | Luciana | Axl |
 |---|---|---|---|---|---|
-| **0:00–0:15** | Lectura del kata | Lectura | Lectura | Dirige la lectura; **adaptación del kata** (tabla de mapeo); Acta y Visión | Lectura; `docker compose up -d`; define nº de servicios y entidades |
-| **0:15–0:30** | Rama, `.env`, `db:setup`; adapta modelo de m1 al contrato | Rama y setup m2 | Rama y setup m3 | **HU + RF por módulo + RNF**; rama front, `npm run dev` | **Contratos de todos los módulos (congelados 0:20)**; renombra `modules.ts`; merge 0:25 |
-| **0:30–0:45** | m1 CRUD → **PR 0:40** | Modelo + endpoints base m2 | Modelo + endpoints base m3 | UI m1 con mocks del contrato; tipos en `api.ts` | Paleta/tema e identidad visual; merge m1; UI m3 con mocks |
-| **0:45–1:00** | Validaciones, baja lógica, `/stats`; empieza schema m4 | Regla de negocio m2 (consulta m1 por HTTP) | Lógica m3 (consulta m1) | m1 conectado → **PR 0:55** | Prueba m1 punta a punta → **Hito 1 (1:00)** |
-| **1:00–1:15** | Back m4 (generar y almacenar) | **PR m2 1:05**; lógica de apoyo de m4 (archivos nuevos) | **PR m3 1:10** | m2 conectado, regla visible → **PR 1:10**; Backlog priorizado + Sprint Planning | Merges m2 y m3; conecta UI m3 → **Hitos 2 y 3**; UI m4 con mocks |
-| **1:15–1:30** | **PR back m4 1:25** + histórico | Pruebas de m4 vía Swagger + seed de m4 | Informe técnico m1–m3 (endpoints, reglas, Swagger) | Dashboard con KPIs de `/stats` | UI m4 conectada → **PR 1:30**; merge m4, `smoke`. **Plan B a 1:25** |
-| **1:30–1:45** | Fixes + seed realista | Fixes + seed | Informe técnico m4 + pruebas | Pulido visual; capturas de pantallas (Anexos); Planificación/sprints | Integración final; diagramas C4; ensayo de demo 1:40; **CODE FREEZE 1:45** |
-| **1:45–2:00** | Insumos a Elias | Insumos a Elias | Cierra Ejecución técnica | Dailys, conclusiones, bibliografía, revisión y **PDF entregado** | Demo final; cierra arquitectura; `git tag v1.0` |
+| **18:30–18:45** | Lectura del kata | Lectura | Lectura | Dirige lectura; confirma mapeo de la sección 2; carátula, acta y visión | Lectura; levanta Docker + **Redpanda + TimescaleDB**; crea `ms-modulo5/6` desde template |
+| **18:45–19:00** | Setup `ms-rutas`: Nodo/Arista + seed de red | Setup `ms-pagos`: tarifas + medios de pago | Setup `ms-transporte`: Vehiculo/PosicionGPS | **HU + RF + RNF** por MVP | **Contratos (congelados 18:50)**; `modules.ts` (6 módulos) + gateway m5/m6; merge 18:55 |
+| **19:00–19:15** | `POST /rutas/planificar` (Dijkstra, tiempo/costo/CO₂) | `POST /viajes/cobrar` (descuento multimodal) + recargas | Ingesta GPS + llegadas + regla retraso > 5 | UI Planificador con mocks | Paleta/tema; UI Transporte con mocks; **verifica Kafka (Plan B si falla)** |
+| **19:15–19:30** | **PR 19:25** | Evento `tarifa.cambiada` → **PR 19:25** | Evento `bus.retraso` → **PR 19:25** | Planificador conectado; UI Pagos | Merges MVP1; Transporte conectado → **HITO 60 % (19:30)** |
+| **19:30–19:45** | `ms-congestion`: predicción a 30 min | `ms-movilidad`: unidades, reservas | Semáforos: prioridad + validación 256 B | Pagos conectado → PR; arranca Panel de analítica | UI Semáforos + UI Movilidad (mocks) |
+| **19:45–20:00** | Re-enrutamiento (< 10 s) + `bus.reenrutado` | Desbloqueo + daños → **PR 19:55** | **PR semáforos 19:55** | Panel de analítica con `/stats` de los servicios | Conecta Semáforos y Movilidad → **HITO 70 % (20:00)** |
+| **20:00–20:15** | Notificaciones conductor/ciudadano → **PR 20:10** | Apoyo: seed realista de todos los servicios | `ms-auditoria`: consumidor + hash encadenado | Panel → PR; UI Auditoría con mocks | UI Congestión/Notificaciones → **HITO 80 % (20:10)** |
+| **20:15–20:30** | Fixes integración | Fixes + pruebas Swagger | **PR auditoría 20:25**; informe técnico | Auditoría conectada → **HITO 100 % (20:25)**; capturas | Merge final, smoke, ensayo demo; **CODE FREEZE 20:30** |
+| **20:30–20:45** | Insumos a Elias | Insumos a Elias | Secuencia re-enrutamiento + data lake + ejecución | Dailys, conclusiones, bibliografía, **PDF entregado 20:45** | Demo; C4, ADRs, despliegue; `git tag v1.0` |
 
 ### Vista en paralelo
 ```
-         0:00     0:15      0:30        0:45         1:00          1:15          1:30       1:45   2:00
-Jean     lectura │setup m1 │m1 PR      │m1 reglas   │m4 back       │m4 PR        │fixes     │insumos
-Laura    lectura │setup m2 │m2 base    │m2 regla    │m2 PR + m4 back│m4 pruebas   │fixes     │insumos
-Elias    lectura │setup m3 │m3 base    │m3 lógica   │m3 PR         │inf. técnico │inf.+test │ejecución
-Luciana  kata→plan│HU/RF/RNF│m1 mocks  │m1 API PR   │m2 API PR     │Dashboard    │capturas  │PDF
-Axl      lectura │CONTRATOS│paleta+m3  │HITO 1      │merges+m3 UI  │m4 UI + merge│FREEZE    │demo
+         18:30    18:45      19:00        19:15      19:30        19:45        20:00       20:15     20:30  20:45
+Jean     lectura │rutas set │planificar  │PR rutas  │congestión  │reenrutar    │notif PR    │fixes    │insumos
+Laura    lectura │pagos set │cobro multi │PR pagos  │movilidad   │movilidad PR │seed/apoyo  │fixes    │insumos
+Elias    lectura │transp set│GPS+retraso │PR transp │semáforos   │PR semáforos │auditoría   │PR audit │informe
+Luciana  kata→plan│HU/RF/RNF│rutas mocks │rutas API │pagos API   │analítica    │audit UI    │audit API│PDF
+Axl      DOCKER  │CONTRATOS │paleta+Kafka│HITO 60%  │UI sem+mov  │HITO 70%     │HITO 80%    │FREEZE   │demo
 ```
 
-> **Plan B:** si a 1:25 el módulo 4 no se termina en 10 min, se congela y se pulen m1–m3. Mejor 3 módulos impecables que 4 rotos.
+> **Plan B general:** si a las 20:10 auditoría no está encaminada, se entrega MVP 1–3 pulido (80 %) y la auditoría se documenta en diseño. Si Kafka falla, eventos por HTTP (ADR 002).
 
 ---
 
-## 7. Docker
-
-**Dueño: Axl.** Docker levanta **solo la base de datos**; los servicios y el front corren localmente con hot reload.
+## 7. Docker (dueño: Axl)
 
 ```powershell
 docker compose up -d
 ```
-- Un solo Postgres 16 (alpine) con `db_modulo1..6` (Database per Service), en el puerto **5433** del host.
-- Cada servicio: `DATABASE_URL=postgresql://kata:kata@localhost:5433/db_moduloX` (en `.env`, copiado de `.env.example`).
-- Abrir Docker Desktop **antes** de empezar (tarda ~1 min en Windows).
-- Demo opcional todo containerizado: `docker compose --profile full up --build`.
-- **Nunca** `docker compose down -v` durante la hackathon (borra los datos).
+- Postgres/TimescaleDB con `db_modulo1..6` en `:5433` (agregar `db_modulo5`, `db_modulo6` a `docker/init.sql`).
+- Redpanda (Kafka API) en `:9092`; tópicos se autocrean.
+- `DATABASE_URL=postgresql://kata:kata@localhost:5433/db_moduloX` · `KAFKA_BROKERS=localhost:9092`.
+- **Nunca** `docker compose down -v` durante la hackathon.
 
 ---
 
-## 8. Qué preparar ANTES
-
-### Todos
-- [ ] Docker Desktop, Node 20+, Git. Clonar, `docker compose up -d`, levantar su servicio / el front.
-- [ ] Un PR de prueba mergeado por Axl.
-- [ ] **Ensayo de 45 min** con el kata anterior y cronómetro.
-
-### Axl
-- [ ] Proteger `main`; practicar renombrado en `lib/modules.ts`.
-- [ ] Preparar `ms-modulo5` y `ms-modulo6` (copia de `ms-template`, puertos 3005/3006, BD en `init.sql`, rewrite).
-- [ ] Setup del front verificado y propuesta de paleta lista para aplicar en `globals.css`.
-- [ ] Script `scripts/dev-all.ps1` que levante todos los servicios y la web.
-- [ ] Plantilla de contrato y sección de arquitectura genérica + diagramas Mermaid prellenados.
-
-### Jean, Laura, Elias
-- [ ] Practicar: renombrar `Registro` (o mantener campos genéricos y cambiar solo etiquetas), `npm run db:setup`, probar en Swagger.
-- [ ] Revisar `src/integracion/modulo1.client.ts`.
-
-### Luciana
-- [ ] Practicar `RegistrosCrud`, `RegistroFormDialog` y `api.get/post/patch`.
-- [ ] Informe en Google Docs prellenado con lo independiente del dominio: integrantes y roles, normas del equipo, riesgos genéricos, estructura de sprints, definición de hecho, link GitHub.
-- [ ] Plantillas: HU (Como/Quiero/Para/Criterios/SP), RF-XX por módulo, RNF, tabla de dailys.
-
-### Elias
-- [ ] Plantilla por microservicio: descripción, tabla de endpoints, reglas, comunicación, evidencias Swagger, pruebas.
-
----
-
-## 9. Definición de Hecho por módulo
-- Endpoints en Swagger y regla de negocio en el backend.
+## 8. Definición de Hecho por módulo
+- Endpoints en Swagger + regla de negocio en el backend + evento publicado/consumido.
 - Pantalla conectada a la API real, con validación, toasts y estado vacío.
-- Mergeado en `main`, `npm run smoke` OK, probado por Axl de punta a punta.
+- Mergeado en `main`, smoke OK, probado por Axl de punta a punta.
 - Captura de Swagger (Elias) y de pantalla (Luciana) en el informe.
 
-## 10. Riesgos y mitigación
+## 9. Riesgos y mitigación
 | Riesgo | Mitigación |
 |---|---|
-| Kata con 5 o 6 módulos | `ms-modulo5/6` preparados; regla de la sección 3 |
-| Docker no levanta | Abrir Docker Desktop antes; fallback: BD de Axl por IP |
-| Un servicio se atrasa | El front sigue con datos simulados del contrato |
-| Axl saturado (contratos + front + merges) | Setup visual preparado antes; merges con checks automáticos; si se atrasa m4 UI, Luciana lo toma tras el Dashboard |
-| Conflictos en `package-lock` | Nadie instala nada nuevo |
-| Conflictos en `ms-modulo4` | Jean dueño de schema/controller; Laura solo archivos nuevos |
-| Integración falla al final | Code freeze 1:45; demo ensayada a 1:40 |
-| Informe incompleto | Prellenado; tres autores en secciones separadas; insumos al hacer cada PR; Luciana cierra el PDF |
+| Kafka/Redpanda no levanta o `kafkajs` da problemas | Plan B HTTP a las 19:15; documentado en ADR |
+| TimescaleDB falla | Postgres normal con índice `(vehiculoId, ts)`; ADR explica la decisión |
+| Seis servicios para tres backends | Cada back tiene 2 servicios escalonados; Laura apoya desde 20:00 |
+| Axl saturado | Contratos cortos (campos + endpoints + JSON); si se atrasa UI de m5, Luciana la toma tras el Panel |
+| Documentación exigida extensa (C4, secuencia, ADRs, despliegue, data lake) | Repartida entre Axl y Elias; plantillas en `docs/` preparadas |
+| Integración final falla | Code freeze 20:30; demo ensayada en la máquina de Axl |

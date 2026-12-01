@@ -1,22 +1,26 @@
-# AGENTS.md – ms-modulo4
+# AGENTS.md – ms-modulo4 · **ms-movilidad**
 
-**Dueño:** Jean (dueño) · Laura (apoyo) · **Rol:** Dev Backend
-**Puerto:** `3004` · **BD:** `db_modulo4` (Postgres en Docker, host `5433`) · **Gateway del front:** `/api/m4`
-**Contrato:** [`contracts/modulo4.md`](../../contracts/modulo4.md)
+**Dueño:** Laura · **Rol:** Dev Backend · **MVP 2 (70%) – Inciso V**
+**Puerto:** `3004` · **BD:** `db_modulo4` · relacional (Postgres).
+**Gateway del front:** `/api/m4` · **Contrato:** [`contracts/modulo4.md`](../../contracts/modulo4.md) (lo escribe Axl)
 
-## Qué es este servicio
-Módulo que **genera y almacena** algo (pagos, reportes, documentos…) usando datos de ms-modulo1 vía `src/integracion/modulo1.client.ts`.
+## Qué es este servicio (kata UrbanFlow)
+**Scooters y bicicletas compartidas**: disponibilidad, reservas, desbloqueo remoto y reportes de daños.
 
-## Estructura
-```
-prisma/schema.prisma        ← modelo de datos (renombrar `Registro` a la entidad real)
-prisma/seed.ts              ← datos de ejemplo realistas
-src/main.ts                 ← bootstrap, Swagger (/docs), ValidationPipe, CORS
-src/health.controller.ts    ← GET /health
-src/registros/              ← módulo CRUD (controller, service, dto) – base a adaptar
-src/integracion/            ← cliente HTTP a ms-modulo1 (si existe en este servicio)
-.env.example                ← PORT, DATABASE_URL, MS_MODULO1_URL
-```
+## Modelo propuesto (ajustar al contrato)
+`Unidad` (código, tipo SCOOTER/BICI, proveedor, estado DISPONIBLE/RESERVADA/EN_USO/DANADA, bateria, lat, lng, activo) · `Reserva` (unidadId, usuario, expiraEn, estado) · `ReporteDanio` (unidadId, descripcion, severidad, ts)
+
+## Endpoints propuestos
+`GET /unidades?estado=&tipo=` · `POST /unidades` · **`POST /reservas`** · **`PATCH /reservas/:id/desbloquear`** · `PATCH /reservas/:id/finalizar` · **`POST /unidades/:id/danios`** · `GET /stats`
+
+## Regla de negocio (en el backend)
+Solo se reserva una unidad `DISPONIBLE` con batería ≥ 20 %. La reserva expira a los 10 min. Desbloqueo solo por el titular de la reserva vigente. Un reporte de daño pasa la unidad a `DANADA` (no reservable).
+
+## Eventos (Kafka / Redpanda)
+Publica `unidad.danada` (opcional).
+
+Tópicos del sistema: `bus.retraso`, `semaforo.comando`, `bus.reenrutado`, `tarifa.cambiada`, `pago.realizado`, `notificacion.enviada`.
+Si Kafka no está operativo a las 19:15 → **Plan B**: el productor hace `POST /eventos` por HTTP al consumidor (mismo formato de mensaje) y el ADR lo documenta.
 
 ## Comandos
 ```powershell
@@ -24,33 +28,30 @@ Copy-Item .env.example .env
 npm install
 npm run db:setup      # prisma db push + seed
 npm run start:dev     # http://localhost:3004  ·  Swagger: /docs
-npx prisma studio     # ver/editar datos
+npx prisma studio
 ```
 
-## Notas específicas
-- **Dos personas en este servicio:** Jean es dueño de `prisma/schema.prisma` y del controller; Laura solo agrega **archivos nuevos** (ej. `src/calculo/*.service.ts`). No editen el mismo archivo.
-
 ## Reglas para el asistente de IA
-- Lee también el [`AGENTS.md` raíz](../../AGENTS.md) (arquitectura y reglas generales).
+- Lee también el [`AGENTS.md` raíz](../../AGENTS.md) y el [plan](../../PLAN_HACKATHON.md).
 - **Solo edita archivos dentro de esta carpeta.** Nada de `apps/web`, otros servicios, `docker-compose.yml` ni `services/ms-template`.
-- Respeta `contracts/modulo4.md`; si hay que cambiarlo, avisa al usuario.
-- No instales dependencias nuevas sin confirmación. No hagas commit/push salvo que te lo pidan.
-- Base de datos propia (`db_modulo4`); datos de otros módulos **solo por HTTP**.
-- Validaciones con `class-validator` en los DTOs; errores con excepciones de Nest y mensajes en español.
+- Respeta `contracts/modulo4.md`; si hay que cambiarlo, avisa para que Axl lo acuerde.
+- No instales dependencias nuevas sin confirmación (`kafkajs` lo aprueba el equipo una sola vez, para todos).
+- BD propia; datos de otros servicios **solo por HTTP o eventos**, nunca leyendo otra BD.
+- Validaciones con `class-validator`; errores con excepciones de Nest y mensajes en español.
 - Baja lógica (`activo = false`), nunca borrado físico.
-- Tras cambiar `prisma/schema.prisma`: `npm run db:setup` (y actualizar `prisma/seed.ts` con datos realistas).
-- Verificar antes de terminar: `npm run build` sin errores y el endpoint probado en Swagger (`http://localhost:3004/docs`).
+- Tras cambiar `prisma/schema.prisma`: `npm run db:setup` y seed realista (montos en Bs).
+- Verificar: `npm run build` sin errores y endpoints probados en `http://localhost:3004/docs`.
+- Al hacer el PR, pasar a Elias endpoints + regla para el informe técnico.
 
-## Hitos del plan
-| Minuto | Qué |
+## Hitos (hora real, hackathon 18:30–20:45)
+| Hora | Qué |
 |---|---|
-| 0:55–1:30 | Generar + almacenar + histórico → **PR 1:30** |
-| 1:30–1:45 | Fixes de integración |
+| 19:30–19:55 | Reservas, desbloqueo y daños → **PR 19:55** |
+| 20:00–20:30 | Apoyo a ms-modulo5/6, seed y fixes |
 
-## Mis tareas (completar el día de la hackathon)
-<!-- Jean: escribe aquí tus tareas concretas una vez leído el kata. El asistente debe trabajar sobre esta lista. -->
-- [ ] Entidad:
-- [ ] Campos:
-- [ ] Endpoints:
-- [ ] Regla de negocio:
-- [ ]
+## Mis tareas
+- [ ] Modelo Prisma según contrato
+- [ ] Endpoints y regla de negocio
+- [ ] Eventos publicados / consumidos
+- [ ] `GET /stats` para el Dashboard
+- [ ] Seed realista

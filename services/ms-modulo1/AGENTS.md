@@ -1,22 +1,26 @@
-# AGENTS.md – ms-modulo1
+# AGENTS.md – ms-modulo1 · **ms-rutas**
 
-**Dueño:** Jean · **Rol:** Dev Backend
-**Puerto:** `3001` · **BD:** `db_modulo1` (Postgres en Docker, host `5433`) · **Gateway del front:** `/api/m1`
-**Contrato:** [`contracts/modulo1.md`](../../contracts/modulo1.md)
+**Dueño:** Jean · **Rol:** Dev Backend · **MVP 1 (60%) – Inciso I**
+**Puerto:** `3001` · **BD:** `db_modulo1` · **modelo de grafo** (tablas `Nodo` = parada/estación, `Arista` = tramo con modo, minutos, costo, distancia). En producción: Neo4j (ADR).
+**Gateway del front:** `/api/m1` · **Contrato:** [`contracts/modulo1.md`](../../contracts/modulo1.md) (lo escribe Axl)
 
-## Qué es este servicio
-Entidad central del kata (alta, modificación y baja). Los demás servicios le consultan por HTTP, por eso es el **más crítico**: debe estar en `main` al minuto 55.
+## Qué es este servicio (kata UrbanFlow)
+**Planificación de rutas multimodales** (bus + metro + scooter + caminata) con estimación de **tiempo, costo y huella de CO₂** por opción. Es el servicio central de la red: paradas, líneas y tramos.
 
-## Estructura
-```
-prisma/schema.prisma        ← modelo de datos (renombrar `Registro` a la entidad real)
-prisma/seed.ts              ← datos de ejemplo realistas
-src/main.ts                 ← bootstrap, Swagger (/docs), ValidationPipe, CORS
-src/health.controller.ts    ← GET /health
-src/registros/              ← módulo CRUD (controller, service, dto) – base a adaptar
-src/integracion/            ← cliente HTTP a ms-modulo1 (si existe en este servicio)
-.env.example                ← PORT, DATABASE_URL, MS_MODULO1_URL
-```
+## Modelo propuesto (ajustar al contrato)
+`Nodo` (código, nombre, tipo BUS/METRO/SCOOTER/CICLOVIA, lat, lng, activo) · `Arista` (origenId, destinoId, modo, minutos, costoBs, distanciaKm, activo) · `PlanRuta` (histórico de consultas)
+
+## Endpoints propuestos
+`GET/POST/PATCH /nodos`, `PATCH /nodos/:id/baja` · `GET/POST /aristas` · **`POST /rutas/planificar`** `{origenId, destinoId, criterio: TIEMPO|COSTO|CO2}` → 3 opciones ordenadas · `GET /rutas/historial` · `GET /stats`
+
+## Regla de negocio (en el backend)
+Dijkstra sobre el grafo en TypeScript (sin librerías). CO₂ por modo (ej. bus 80 g/km, metro 30, scooter 10, caminata 0; auto 170 como referencia para 'CO₂ evitado'). Excluir aristas con `activo=false` (desvíos).
+
+## Eventos (Kafka / Redpanda)
+Consume `bus.reenrutado` (opcional, para marcar tramos desviados). No publica.
+
+Tópicos del sistema: `bus.retraso`, `semaforo.comando`, `bus.reenrutado`, `tarifa.cambiada`, `pago.realizado`, `notificacion.enviada`.
+Si Kafka no está operativo a las 19:15 → **Plan B**: el productor hace `POST /eventos` por HTTP al consumidor (mismo formato de mensaje) y el ADR lo documenta.
 
 ## Comandos
 ```powershell
@@ -24,36 +28,31 @@ Copy-Item .env.example .env
 npm install
 npm run db:setup      # prisma db push + seed
 npm run start:dev     # http://localhost:3001  ·  Swagger: /docs
-npx prisma studio     # ver/editar datos
+npx prisma studio
 ```
 
-## Notas específicas
-- Mantén `GET /registros/:id` (o su equivalente renombrado) estable: ms-modulo2..4 dependen de él.
-- `GET /registros/stats` alimenta el Dashboard del front.
-
 ## Reglas para el asistente de IA
-- Lee también el [`AGENTS.md` raíz](../../AGENTS.md) (arquitectura y reglas generales).
+- Lee también el [`AGENTS.md` raíz](../../AGENTS.md) y el [plan](../../PLAN_HACKATHON.md).
 - **Solo edita archivos dentro de esta carpeta.** Nada de `apps/web`, otros servicios, `docker-compose.yml` ni `services/ms-template`.
-- Respeta `contracts/modulo1.md`; si hay que cambiarlo, avisa al usuario.
-- No instales dependencias nuevas sin confirmación. No hagas commit/push salvo que te lo pidan.
-- Base de datos propia (`db_modulo1`); datos de otros módulos **solo por HTTP**.
-- Validaciones con `class-validator` en los DTOs; errores con excepciones de Nest y mensajes en español.
+- Respeta `contracts/modulo1.md`; si hay que cambiarlo, avisa para que Axl lo acuerde.
+- No instales dependencias nuevas sin confirmación (`kafkajs` lo aprueba el equipo una sola vez, para todos).
+- BD propia; datos de otros servicios **solo por HTTP o eventos**, nunca leyendo otra BD.
+- Validaciones con `class-validator`; errores con excepciones de Nest y mensajes en español.
 - Baja lógica (`activo = false`), nunca borrado físico.
-- Tras cambiar `prisma/schema.prisma`: `npm run db:setup` (y actualizar `prisma/seed.ts` con datos realistas).
-- Verificar antes de terminar: `npm run build` sin errores y el endpoint probado en Swagger (`http://localhost:3001/docs`).
+- Tras cambiar `prisma/schema.prisma`: `npm run db:setup` y seed realista (montos en Bs).
+- Verificar: `npm run build` sin errores y endpoints probados en `http://localhost:3001/docs`.
+- Al hacer el PR, pasar a Elias endpoints + regla para el informe técnico.
 
-## Hitos del plan
-| Minuto | Qué |
+## Hitos (hora real, hackathon 18:30–20:45)
+| Hora | Qué |
 |---|---|
-| 0:10–0:25 | Contratos `modulo1.md` y `modulo4.md` |
-| 0:25–0:35 | Adaptar esqueleto: renombrar modelo, `db:setup` |
-| 0:35–0:55 | CRUD completo + baja lógica + `/stats` → **PR 0:55** |
-| 0:55–1:30 | Pasar a `ms-modulo4` |
+| 18:45–19:00 | Setup, modelo Nodo/Arista, seed de red (≈15 paradas, 3 modos) |
+| 19:00–19:25 | `POST /rutas/planificar` + CRUD → **PR 19:25** |
+| 19:30 | → pasa a `ms-modulo5` (congestión) |
 
-## Mis tareas (completar el día de la hackathon)
-<!-- Jean: escribe aquí tus tareas concretas una vez leído el kata. El asistente debe trabajar sobre esta lista. -->
-- [ ] Entidad:
-- [ ] Campos:
-- [ ] Endpoints:
-- [ ] Regla de negocio:
-- [ ]
+## Mis tareas
+- [ ] Modelo Prisma según contrato
+- [ ] Endpoints y regla de negocio
+- [ ] Eventos publicados / consumidos
+- [ ] `GET /stats` para el Dashboard
+- [ ] Seed realista
