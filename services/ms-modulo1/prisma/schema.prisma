@@ -22,3 +22,96 @@ model Registro {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 }
+
+enum TipoNodo {
+  PARADA
+  ESTACION
+  INTERSECCION
+  ZONA_MICROMOVILIDAD
+}
+
+enum ModoTransporte {
+  BUS
+  METRO
+  SCOOTER
+  BICI
+  CARPOOL
+  CAMINATA
+}
+
+enum CriterioRuta {
+  TIEMPO
+  COSTO
+  CO2
+}
+
+enum EstadoPlan {
+  PLANIFICADO
+  ACTIVO
+  FINALIZADO
+}
+
+model Nodo {
+  id         Int      @id @default(autoincrement())
+  codigo     String   @unique
+  nombre     String
+  tipo       TipoNodo
+  corredor   String?
+  lat        Float
+  lng        Float
+  activo     Boolean  @default(true)
+  salidas    Arista[] @relation("OrigenArista")
+  entradas   Arista[] @relation("DestinoArista")
+  planesOrigen  PlanRuta[] @relation("OrigenPlan")
+  planesDestino PlanRuta[] @relation("DestinoPlan")
+}
+
+model Arista {
+  id                Int @id @default(autoincrement())
+  origenId          Int
+  destinoId         Int
+  modo              ModoTransporte
+  lineaCodigo       String?
+  distanciaKm       Float
+  minutosBase       Float
+  costoBaseBs       Float
+  factorCo2GKm      Float
+  penalizacionMin   Float @default(0)
+  activo            Boolean @default(true)
+  origen            Nodo @relation("OrigenArista", fields: [origenId], references: [id])
+  destino           Nodo @relation("DestinoArista", fields: [destinoId], references: [id])
+
+  @@index([origenId, activo])
+  @@index([destinoId])
+}
+
+model PlanRuta {
+  id                       Int @id @default(autoincrement())
+  // Se purgan también las referencias exactas al finalizar el viaje.
+  origenId                 Int?
+  destinoId                Int?
+  origen                   Nodo? @relation("OrigenPlan", fields: [origenId], references: [id])
+  destino                  Nodo? @relation("DestinoPlan", fields: [destinoId], references: [id])
+  criterio                 CriterioRuta
+  estado                   EstadoPlan @default(PLANIFICADO)
+  ciudadanoRef             String?
+  origenGeohashAnonimo      String?
+  destinoGeohashAnonimo     String?
+  modosUsados              String[]
+  tiempoTotalMin           Float
+  costoTotalBs             Float
+  co2EmitidoG               Float
+  co2EvitadoG               Float
+  opcionesJson             Json
+  ubicacionPurgadaEn        DateTime?
+  createdAt                DateTime @default(now())
+
+  @@index([estado])
+}
+
+// Proyección local de las tarifas publicadas por ms-pagos; no comparte su BD.
+model TarifaReferencia {
+  modo       ModoTransporte @id
+  version    Int
+  montoBs    Float
+}
