@@ -6,6 +6,7 @@ import {
   ArrowRight,
   Bell,
   Check,
+  CheckCircle2,
   Clock,
   Flame,
   GitBranch,
@@ -36,296 +37,172 @@ interface Corredor {
   velocidadMediaKmh: number;
 }
 
-interface Prediccion {
+interface PrediccionApi {
   id: number;
   corredorId: number;
-  corredorCodigo: string;
-  corredorNombre: string;
   horizonteMin: number;
   indiceCongestion: number;
-  nivel: "BAJO" | "MEDIO" | "ALTO" | "CRITICO" | string;
-  confianza: number;
+  nivel: string;
+  confianza?: number | null;
   modeloFuente: string;
   validaPara: string;
   generadaEn: string;
 }
 
-interface Reenrutamiento {
+interface ReenrutamientoApi {
   id: number;
   correlacionId: string;
-  corredorCodigo: string;
+  prediccionId?: number | null;
+  corredorId: number;
   vehiculoCodigo: string;
   lineaCodigo: string;
   conductor: string;
   motivo: string;
-  rutaAnterior: { paradas: string[] };
-  rutaAlternativa: { paradas: string[] };
+  rutaAnterior: Record<string, unknown>;
+  rutaAlternativa: Record<string, unknown>;
   tsDeteccion: string;
   tsEmision: string;
   tsAck?: string | null;
-  slaMs: number;
-  estado: "EMITIDA" | "RECONOCIDA" | "FALLIDA" | string;
+  slaMs?: number | null;
+  estado: string;
 }
 
-interface Notificacion {
+interface NotificacionApi {
   id: number;
-  destinoTipo: "CONDUCTOR" | "CIUDADANO" | string;
+  destinoTipo: string;
   destinatario: string;
   lineaCodigo?: string | null;
   tipo: string;
-  canal: "WEBSOCKET" | "PUSH" | string;
+  canal: string;
   mensaje: string;
   leida: boolean;
   enviadaEn: string;
 }
 
+function resumenRuta(ruta: Record<string, unknown> | null | undefined): string {
+  if (!ruta) return "—";
+  if (Array.isArray(ruta.paradas)) return (ruta.paradas as string[]).join(" → ");
+  if (typeof ruta.etiqueta === "string") return ruta.etiqueta;
+  if (typeof ruta.ruta === "string") return ruta.ruta;
+  if (Array.isArray(ruta.tramos)) {
+    return (ruta.tramos as Array<{ origen?: string; destino?: string }>)
+      .map((t) => `${t.origen ?? "?"}→${t.destino ?? "?"}`)
+      .join(", ");
+  }
+  return JSON.stringify(ruta).slice(0, 60);
+}
+
 const MOCK_CORREDORES: Corredor[] = [
   { id: 1, codigo: "COR-NS", nombre: "Corredor Troncal Norte-Sur", capacidadVehHora: 1200, flujoActualVehHora: 1050, velocidadMediaKmh: 14.2 },
-  { id: 2, codigo: "COR-CENTRO", nombre: "Eje Prado – San Francisco", capacidadVehHora: 950, flujoActualVehHora: 680, velocidadMediaKmh: 21.5 },
-  { id: 3, codigo: "COR-SUR", nombre: "Av. Costanera – Obrajes", capacidadVehHora: 1100, flujoActualVehHora: 510, velocidadMediaKmh: 33.0 },
-];
-
-const MOCK_PREDICCIONES: Prediccion[] = [
-  {
-    id: 1,
-    corredorId: 1,
-    corredorCodigo: "COR-NS",
-    corredorNombre: "Corredor Troncal Norte-Sur",
-    horizonteMin: 30,
-    indiceCongestion: 0.88,
-    nivel: "CRITICO",
-    confianza: 0.91,
-    modeloFuente: "UrbanFlow-S3-10Y-v1",
-    validaPara: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
-    generadaEn: new Date().toISOString(),
-  },
-  {
-    id: 2,
-    corredorId: 2,
-    corredorCodigo: "COR-CENTRO",
-    corredorNombre: "Eje Prado – San Francisco",
-    horizonteMin: 30,
-    indiceCongestion: 0.62,
-    nivel: "MEDIO",
-    confianza: 0.86,
-    modeloFuente: "UrbanFlow-S3-10Y-v1",
-    validaPara: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
-    generadaEn: new Date().toISOString(),
-  },
-];
-
-const MOCK_REENRUTAMIENTOS: Reenrutamiento[] = [
-  {
-    id: 1,
-    correlacionId: "CORR-ORD-101",
-    corredorCodigo: "COR-NS",
-    vehiculoCodigo: "BUS-101",
-    lineaCodigo: "L1-NORTE",
-    conductor: "cond.carlos",
-    motivo: "CONGESTION_PREDICHA",
-    rutaAnterior: { paradas: ["PAR-01", "PAR-02", "PAR-03"] },
-    rutaAlternativa: { paradas: ["PAR-01", "PAR-ALT-01", "PAR-03"] },
-    tsDeteccion: new Date(Date.now() - 240000).toISOString(),
-    tsEmision: new Date(Date.now() - 238800).toISOString(),
-    tsAck: new Date(Date.now() - 235880).toISOString(),
-    slaMs: 4120,
-    estado: "RECONOCIDA",
-  },
-];
-
-const MOCK_NOTIFICACIONES: Notificacion[] = [
-  {
-    id: 1,
-    destinoTipo: "CONDUCTOR",
-    destinatario: "cond.carlos (BUS-101)",
-    lineaCodigo: "L1-NORTE",
-    tipo: "ORDEN_RUTA",
-    canal: "WEBSOCKET",
-    mensaje: "Congestión crítica predicha (+30 min) en COR-NS. Desvíese por PAR-ALT-01.",
-    leida: true,
-    enviadaEn: new Date(Date.now() - 238000).toISOString(),
-  },
-  {
-    id: 2,
-    destinoTipo: "CIUDADANO",
-    destinatario: "Viaje activo L1-NORTE (240 pasajeros)",
-    lineaCodigo: "L1-NORTE",
-    tipo: "DESVIO",
-    canal: "PUSH",
-    mensaje: "Tu bus BUS-101 tomará ruta alternativa por PAR-ALT-01 para evitar demora de 14 min.",
-    leida: false,
-    enviadaEn: new Date(Date.now() - 237000).toISOString(),
-  },
 ];
 
 export default function Modulo5Page() {
   const [corredores, setCorredores] = useState<Corredor[]>(MOCK_CORREDORES);
-  const [predicciones, setPredicciones] = useState<Prediccion[]>(MOCK_PREDICCIONES);
-  const [reenrutamientos, setReenrutamientos] = useState<Reenrutamiento[]>(MOCK_REENRUTAMIENTOS);
-  const [notificaciones, setNotificaciones] = useState<Notificacion[]>(MOCK_NOTIFICACIONES);
-  const [modoMock, setModoMock] = useState(true);
+  const [predicciones, setPredicciones] = useState<PrediccionApi[]>([]);
+  const [reenrutamientos, setReenrutamientos] = useState<ReenrutamientoApi[]>([]);
+  const [notificaciones, setNotificaciones] = useState<NotificacionApi[]>([]);
+  const [conectadoApi, setConectadoApi] = useState(false);
   const [loading, setLoading] = useState(false);
 
   // Simulador de predicción
-  const [corredorSelId, setCorredorSelId] = useState<string>("2");
-  const [flujoSimulado, setFlujoSimulado] = useState<string>("890");
+  const [corredorSelId, setCorredorSelId] = useState<string>("1");
+  const [flujoSimulado, setFlujoSimulado] = useState<string>("1050");
   const [horaPico, setHoraPico] = useState<string>("SI");
   const [destinoFiltro, setDestinoFiltro] = useState<string>("TODOS");
 
   const cargarDatos = useCallback(async () => {
     setLoading(true);
     try {
-      const [c, p, r, n] = await Promise.all([
+      const [c, r, n] = await Promise.all([
         api.get<Corredor[]>("m5", "/corredores"),
-        api.get<Prediccion[]>("m5", "/predicciones"),
-        api.get<Reenrutamiento[]>("m5", "/reenrutamientos"),
-        api.get<Notificacion[]>("m5", "/notificaciones"),
+        api.get<ReenrutamientoApi[]>("m5", "/reenrutamientos"),
+        api.get<NotificacionApi[]>("m5", "/notificaciones"),
       ]);
-      if (Array.isArray(c)) setCorredores(c);
-      if (Array.isArray(p)) setPredicciones(p);
-      if (Array.isArray(r)) setReenrutamientos(r);
-      if (Array.isArray(n)) setNotificaciones(n);
-      setModoMock(false);
+      setCorredores(c);
+      if (c.length > 0 && !c.some((item) => String(item.id) === corredorSelId)) {
+        setCorredorSelId(String(c[0].id));
+      }
+
+      // ms-modulo5 exige numeric string en corredorId en GET /predicciones
+      const predsPorCorredor = await Promise.all(
+        c.map((cor) =>
+          api.get<PrediccionApi[]>("m5", `/predicciones?corredorId=${cor.id}`).catch(() => []),
+        ),
+      );
+      const todasPreds = predsPorCorredor
+        .flat()
+        .sort((a, b) => new Date(b.generadaEn).getTime() - new Date(a.generadaEn).getTime());
+
+      setPredicciones(todasPreds);
+      setReenrutamientos(r);
+      setNotificaciones(n);
+      setConectadoApi(true);
     } catch {
-      setModoMock(true);
+      setConectadoApi(false);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [corredorSelId]);
 
   useEffect(() => {
     cargarDatos();
   }, [cargarDatos]);
 
+  const corredoresMap = useMemo(() => {
+    const m = new Map<number, Corredor>();
+    corredores.forEach((c) => m.set(c.id, c));
+    return m;
+  }, [corredores]);
+
   const calcularPrediccion = async () => {
     const corredor = corredores.find((c) => String(c.id) === corredorSelId);
     if (!corredor) return;
-    const flujo = Number(flujoSimulado) || corredor.flujoActualVehHora;
-    const esPico = horaPico === "SI";
-
-    if (!modoMock) {
-      try {
-        await api.post("m5", "/predicciones/calcular", {
-          corredorId: corredor.id,
-          flujoActualVehHora: flujo,
-          esHoraPico: esPico,
-        });
-        toast.success(`Predicción a 30 min calculada para ${corredor.codigo}`);
-        cargarDatos();
-        return;
-      } catch {
-        // fallback local
+    try {
+      const res = await api.post<{
+        prediccion: PrediccionApi;
+        reenrutamientosDisparados?: number;
+      }>("m5", "/predicciones/calcular", {
+        corredorId: corredor.id,
+        flujoActualVehHora: Number(flujoSimulado) || corredor.flujoActualVehHora,
+        esHoraPico: horaPico === "SI",
+      });
+      if ((res.reenrutamientosDisparados ?? 0) > 0) {
+        toast.warning(
+          `Predicción ${res.prediccion.nivel} (${res.prediccion.indiceCongestion.toFixed(2)}): ${res.reenrutamientosDisparados} re-enrutamiento(s) disparado(s)`,
+        );
+      } else {
+        toast.success(
+          `Predicción ${res.prediccion.nivel} (${res.prediccion.indiceCongestion.toFixed(2)}) calculada para ${corredor.codigo}`,
+        );
       }
+      await cargarDatos();
+    } catch {
+      // api.post notifica
     }
+  };
 
-    const t0 = performance.now();
-    const baseRatio = flujo / corredor.capacidadVehHora;
-    const indice = Math.min(1, Number((baseRatio + (esPico ? 0.18 : 0)).toFixed(2)));
-    const nivel =
-      indice >= 0.85 ? "CRITICO" : indice >= 0.7 ? "ALTO" : indice >= 0.4 ? "MEDIO" : "BAJO";
-
-    const nuevaPred: Prediccion = {
-      id: Date.now(),
-      corredorId: corredor.id,
-      corredorCodigo: corredor.codigo,
-      corredorNombre: corredor.nombre,
-      horizonteMin: 30,
-      indiceCongestion: indice,
-      nivel,
-      confianza: 0.9,
-      modeloFuente: "UrbanFlow-S3-10Y-v1",
-      validaPara: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
-      generadaEn: new Date().toISOString(),
-    };
-
-    setPredicciones((prev) => [nuevaPred, ...prev]);
-    setCorredores((prev) =>
-      prev.map((c) => (c.id === corredor.id ? { ...c, flujoActualVehHora: flujo } : c)),
-    );
-
-    if (indice >= 0.7) {
-      const slaEmision = Math.max(450, Math.round(performance.now() - t0 + 820));
-      const ahora = new Date();
-      const nuevoReenrutamiento: Reenrutamiento = {
-        id: Date.now(),
-        correlacionId: `CORR-${String(Date.now()).slice(-4)}`,
-        corredorCodigo: corredor.codigo,
-        vehiculoCodigo: "BUS-105",
-        lineaCodigo: "L1-NORTE",
-        conductor: "cond.jorge",
-        motivo: "CONGESTION_PREDICHA",
-        rutaAnterior: { paradas: ["PAR-01", "PAR-02", "PAR-04"] },
-        rutaAlternativa: { paradas: ["PAR-01", "PAR-ALT-02", "PAR-04"] },
-        tsDeteccion: ahora.toISOString(),
-        tsEmision: new Date(ahora.getTime() + slaEmision).toISOString(),
-        tsAck: null,
-        slaMs: slaEmision,
-        estado: "EMITIDA",
-      };
-      setReenrutamientos((prev) => [nuevoReenrutamiento, ...prev]);
-      setNotificaciones((prev) => [
-        {
-          id: Date.now() + 1,
-          destinoTipo: "CONDUCTOR",
-          destinatario: "cond.jorge (BUS-105)",
-          lineaCodigo: "L1-NORTE",
-          tipo: "ORDEN_RUTA",
-          canal: "WEBSOCKET",
-          mensaje: `Índice ${indice} (${nivel}) en ${corredor.codigo}. Desvío inmediato por PAR-ALT-02.`,
-          leida: false,
-          enviadaEn: ahora.toISOString(),
-        },
-        {
-          id: Date.now() + 2,
-          destinoTipo: "CIUDADANO",
-          destinatario: "Viajeros activos L1-NORTE",
-          lineaCodigo: "L1-NORTE",
-          tipo: "ALTERNATIVA",
-          canal: "PUSH",
-          mensaje: `Desvío preventivo en ${corredor.nombre} por congestión predicha en 30 min.`,
-          leida: false,
-          enviadaEn: ahora.toISOString(),
-        },
-        ...prev,
-      ]);
-      toast.warning(
-        `Congestión ${nivel} (${indice}) detectada: Re-enrutamiento emitido en ${slaEmision} ms (<10 s) y notificaciones enviadas`,
+  const confirmarAck = async (orden: ReenrutamientoApi) => {
+    try {
+      const updated = await api.patch<ReenrutamientoApi>("m5", `/reenrutamientos/${orden.id}/ack`, {
+        conductor: orden.conductor,
+      });
+      toast.success(
+        `ACK confirmado por ${orden.conductor} (SLA: ${updated.slaMs ?? "—"} ms)`,
       );
-    } else {
-      toast.success(`Predicción ${nivel} (${indice}): flujo normal en ${corredor.codigo}`);
+      await cargarDatos();
+    } catch {
+      // api.patch notifica
     }
   };
 
-  const confirmarAck = async (orden: Reenrutamiento) => {
-    if (!modoMock) {
-      try {
-        await api.patch("m5", `/reenrutamientos/${orden.id}/ack`, { conductor: orden.conductor });
-        toast.success(`ACK recibido para ${orden.vehiculoCodigo}`);
-        cargarDatos();
-        return;
-      } catch {
-        // fallback local
-      }
+  const marcarLeida = async (n: NotificacionApi) => {
+    try {
+      await api.patch("m5", `/notificaciones/${n.id}/leer`);
+      setNotificaciones((prev) => prev.map((x) => (x.id === n.id ? { ...x, leida: true } : x)));
+      toast.success("Notificación marcada como leída");
+    } catch {
+      // api.patch notifica
     }
-
-    const slaFinal = Math.min(9200, orden.slaMs + 1450);
-    setReenrutamientos((prev) =>
-      prev.map((r) =>
-        r.id === orden.id
-          ? { ...r, estado: "RECONOCIDA", tsAck: new Date().toISOString(), slaMs: slaFinal }
-          : r,
-      ),
-    );
-    toast.success(`ACK confirmado por ${orden.conductor} (SLA total: ${slaFinal} ms < 10.000 ms)`);
-  };
-
-  const marcarLeida = async (n: Notificacion) => {
-    if (!modoMock) {
-      try {
-        await api.patch("m5", `/notificaciones/${n.id}/leer`);
-      } catch {}
-    }
-    setNotificaciones((prev) => prev.map((x) => (x.id === n.id ? { ...x, leida: true } : x)));
   };
 
   const notificacionesFiltradas = useMemo(() => {
@@ -335,15 +212,16 @@ export default function Modulo5Page() {
   }, [notificaciones, destinoFiltro]);
 
   const criticosCount = predicciones.filter((p) => p.indiceCongestion >= 0.7).length;
-  const slaPromedio = reenrutamientos.length
-    ? Math.round(reenrutamientos.reduce((acc, r) => acc + r.slaMs, 0) / reenrutamientos.length)
+  const conSla = reenrutamientos.filter((r) => typeof r.slaMs === "number");
+  const slaPromedio = conSla.length
+    ? Math.round(conSla.reduce((acc, r) => acc + (r.slaMs ?? 0), 0) / conSla.length)
     : 0;
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Congestión Predictiva, Re-enrutamiento & Alertas"
-        description="Predicción a 30 min (S3 10 años), re-enrutamiento automático en < 10 segundos y notificaciones a conductores/ciudadanos."
+        description="Conectado a ms-congestion (:3005): predicción a 30 min, re-enrutamiento automático (< 10 s) y notificaciones."
         actions={
           <Button variant="outline" size="sm" onClick={cargarDatos} disabled={loading}>
             <RefreshCw className={`mr-2 size-4 ${loading ? "animate-spin" : ""}`} />
@@ -352,12 +230,20 @@ export default function Modulo5Page() {
         }
       />
 
-      {modoMock && (
-        <Alert className="border-primary/30 bg-accent/60">
-          <Radio className="size-4 text-primary" />
-          <AlertTitle>Modo simulación local activo (ms-modulo5)</AlertTitle>
+      {conectadoApi ? (
+        <Alert className="border-emerald-300 bg-emerald-50/70 text-emerald-900">
+          <CheckCircle2 className="size-4 text-emerald-600" />
+          <AlertTitle>Conectado a ms-modulo5 (API Real)</AlertTitle>
           <AlertDescription>
-            Operando con datos simulados del contrato `modulo5.md`. Simula un flujo alto en hora pico para disparar re-enrutamiento automático (&lt; 10 s) y notificaciones.
+            Operando directamente contra `/api/m5/corredores`, `/predicciones`, `/reenrutamientos` y `/notificaciones`.
+          </AlertDescription>
+        </Alert>
+      ) : (
+        <Alert className="border-amber-300 bg-amber-50/70 text-amber-900">
+          <Radio className="size-4 text-amber-600" />
+          <AlertTitle>ms-modulo5 no responde en :3005 (vista previa)</AlertTitle>
+          <AlertDescription>
+            Levanta `services/ms-modulo5` (`npm run db:setup && npm run start:dev`) y presiona Actualizar.
           </AlertDescription>
         </Alert>
       )}
@@ -371,7 +257,7 @@ export default function Modulo5Page() {
 
       <Tabs defaultValue="predicciones" className="space-y-4">
         <TabsList>
-          <TabsTrigger value="predicciones">Predicción 30 min</TabsTrigger>
+          <TabsTrigger value="predicciones">Predicción 30 min ({predicciones.length})</TabsTrigger>
           <TabsTrigger value="reenrutamientos">Re-enrutamientos SLA &lt; 10s ({reenrutamientos.length})</TabsTrigger>
           <TabsTrigger value="notificaciones">Bandeja de Notificaciones ({notificaciones.length})</TabsTrigger>
         </TabsList>
@@ -409,7 +295,7 @@ export default function Modulo5Page() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="SI">Sí (+0.18 factor pico)</SelectItem>
+                    <SelectItem value="SI">Sí (+0.20 factor pico)</SelectItem>
                     <SelectItem value="NO">No (Hora valle)</SelectItem>
                   </SelectContent>
                 </Select>
@@ -423,7 +309,7 @@ export default function Modulo5Page() {
 
           <Card>
             <CardHeader className="pb-3">
-              <CardTitle className="text-base">Predicciones Generadas (Data Lake S3 10 años)</CardTitle>
+              <CardTitle className="text-base">Predicciones Generadas</CardTitle>
             </CardHeader>
             <CardContent className="p-0">
               <Table>
@@ -438,27 +324,33 @@ export default function Modulo5Page() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {predicciones.map((p) => (
-                    <TableRow key={p.id}>
-                      <TableCell>
-                        <p className="font-semibold">{p.corredorCodigo}</p>
-                        <p className="text-xs text-muted-foreground">{p.corredorNombre}</p>
+                  {predicciones.map((p) => {
+                    const cor = corredoresMap.get(p.corredorId);
+                    return (
+                      <TableRow key={p.id}>
+                        <TableCell>
+                          <p className="font-semibold">{cor?.codigo ?? `COR-${p.corredorId}`}</p>
+                          <p className="text-xs text-muted-foreground">{cor?.nombre ?? "Corredor"}</p>
+                        </TableCell>
+                        <TableCell className="font-mono font-bold">{p.indiceCongestion.toFixed(2)}</TableCell>
+                        <TableCell>
+                          <Badge variant={p.nivel === "CRITICO" || p.nivel === "ALTO" ? "destructive" : "secondary"}>
+                            {p.nivel}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="text-sm">{p.confianza ? `${Math.round(p.confianza * 100)}%` : "85%"}</TableCell>
+                        <TableCell className="text-xs">{new Date(p.validaPara).toLocaleTimeString("es-BO")}</TableCell>
+                        <TableCell className="font-mono text-xs text-muted-foreground">{p.modeloFuente}</TableCell>
+                      </TableRow>
+                    );
+                  })}
+                  {predicciones.length === 0 && (
+                    <TableRow>
+                      <TableCell colSpan={6} className="py-6 text-center text-sm text-muted-foreground">
+                        Sin predicciones registradas. Presiona &quot;Calcular Predicción 30m&quot;.
                       </TableCell>
-                      <TableCell className="font-mono font-bold">{p.indiceCongestion.toFixed(2)}</TableCell>
-                      <TableCell>
-                        <Badge
-                          variant={
-                            p.nivel === "CRITICO" || p.nivel === "ALTO" ? "destructive" : "secondary"
-                          }
-                        >
-                          {p.nivel}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-sm">{Math.round(p.confianza * 100)}%</TableCell>
-                      <TableCell className="text-xs">{new Date(p.validaPara).toLocaleTimeString("es-BO")}</TableCell>
-                      <TableCell className="font-mono text-xs text-muted-foreground">{p.modeloFuente}</TableCell>
                     </TableRow>
-                  ))}
+                  )}
                 </TableBody>
               </Table>
             </CardContent>
@@ -489,25 +381,25 @@ export default function Modulo5Page() {
                   {reenrutamientos.map((r) => (
                     <TableRow key={r.id}>
                       <TableCell>
-                        <p className="font-semibold">{r.vehiculoCodigo} ({r.lineaCodigo})</p>
-                        <p className="font-mono text-[11px] text-muted-foreground">{r.correlacionId} · {r.conductor}</p>
+                        <p className="font-semibold">
+                          {r.vehiculoCodigo} ({r.lineaCodigo})
+                        </p>
+                        <p className="font-mono text-[11px] text-muted-foreground">
+                          {r.correlacionId.slice(0, 12)}… · {r.conductor}
+                        </p>
                       </TableCell>
                       <TableCell className="text-xs">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="line-through text-muted-foreground">
-                            {r.rutaAnterior.paradas.join(" → ")}
-                          </span>
+                          <span className="line-through text-muted-foreground">{resumenRuta(r.rutaAnterior)}</span>
                           <ArrowRight className="size-3.5 text-primary" />
-                          <span className="font-semibold text-primary">
-                            {r.rutaAlternativa.paradas.join(" → ")}
-                          </span>
+                          <span className="font-semibold text-primary">{resumenRuta(r.rutaAlternativa)}</span>
                         </div>
                       </TableCell>
                       <TableCell className="text-xs">{r.motivo}</TableCell>
                       <TableCell>
-                        <Badge variant={r.slaMs < 10000 ? "secondary" : "destructive"} className="font-mono">
+                        <Badge variant={(r.slaMs ?? 0) < 10000 ? "secondary" : "destructive"} className="font-mono">
                           <Clock className="mr-1 size-3" />
-                          {r.slaMs} ms
+                          {r.slaMs ?? 0} ms
                         </Badge>
                       </TableCell>
                       <TableCell>
@@ -525,6 +417,13 @@ export default function Modulo5Page() {
                       </TableCell>
                     </TableRow>
                   ))}
+                  {reenrutamientos.length === 0 && (
+                    <TableRow>
+                      <TableCell colSpan={6} className="py-6 text-center text-sm text-muted-foreground">
+                        Sin órdenes de re-enrutamiento registradas.
+                      </TableCell>
+                    </TableRow>
+                  )}
                 </TableBody>
               </Table>
             </CardContent>
@@ -575,7 +474,7 @@ export default function Modulo5Page() {
                         {n.canal} · {n.tipo}
                       </TableCell>
                       <TableCell className="text-sm">{n.mensaje}</TableCell>
-                      <TableCell className="text-xs whitespace-nowrap">
+                      <TableCell className="whitespace-nowrap text-xs">
                         {new Date(n.enviadaEn).toLocaleTimeString("es-BO")}
                       </TableCell>
                       <TableCell className="text-right">
@@ -589,6 +488,13 @@ export default function Modulo5Page() {
                       </TableCell>
                     </TableRow>
                   ))}
+                  {notificacionesFiltradas.length === 0 && (
+                    <TableRow>
+                      <TableCell colSpan={5} className="py-6 text-center text-sm text-muted-foreground">
+                        Sin notificaciones registradas.
+                      </TableCell>
+                    </TableRow>
+                  )}
                 </TableBody>
               </Table>
             </CardContent>
