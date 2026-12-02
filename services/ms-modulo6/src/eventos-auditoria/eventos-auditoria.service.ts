@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import * as crypto from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { jsonCanonico } from './json-canonico';
 import { CreateEventoAuditoriaDto, SellarCheckpointDto } from './dto/create-evento-auditoria.dto';
 
 @Injectable()
@@ -67,8 +68,8 @@ export class EventosAuditoriaService implements OnModuleInit, OnModuleDestroy {
       input.tipo,
       input.etapa,
       input.entidadId,
-      JSON.stringify(input.payloadAntes ?? null),
-      JSON.stringify(input.payloadDespues ?? {}),
+      jsonCanonico(input.payloadAntes ?? null),
+      jsonCanonico(input.payloadDespues ?? {}),
       input.tsIso,
       input.hashPrevio,
     ].join('|');
@@ -124,7 +125,32 @@ export class EventosAuditoriaService implements OnModuleInit, OnModuleDestroy {
     const yaExiste = await this.prisma.eventoAuditoria.findUnique({ where: { eventoOrigenId } });
     if (yaExiste) return yaExiste;
 
+    // Reintento ante inserciones concurrentes (Plan B HTTP): si dos eventos toman la misma
+    // secuencia, el UNIQUE(cadena, secuencia) rechaza uno y se recalcula el eslabón.
+    for (let intento = 1; ; intento++) {
+      try {
+        return await this.insertarEslabon(cadena, tipo, etapa, servicioOrigen, entidad, entidadId, eventoOrigenId, origen);
+      } catch (e) {
+        if ((e as { code?: string })?.code !== 'P2002' || intento >= 5) throw e;
+        const existente = await this.prisma.eventoAuditoria.findUnique({ where: { eventoOrigenId } });
+        if (existente) return existente;
+      }
+    }
+  }
+
+  private insertarEslabon(
+    cadena: string,
+    tipo: string,
+    etapa: string,
+    servicioOrigen: string,
+    entidad: string,
+    entidadId: string,
+    eventoOrigenId: string,
+    origen: Record<string, any>,
+  ) {
     return this.prisma.$transaction(async (tx) => {
+      // Candado por cadena: serializa los eslabones de una misma cadena aunque lleguen en paralelo
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${cadena}))::text`;
       const ultimo = await tx.eventoAuditoria.findFirst({
         where: { cadena },
         orderBy: { secuencia: 'desc' },
@@ -176,7 +202,7 @@ export class EventosAuditoriaService implements OnModuleInit, OnModuleDestroy {
     const cadenas = cadenaFiltro ? [cadenaFiltro.toUpperCase()] : ['REENRUTAMIENTO', 'TARIFA'];
     let totalVerificados = 0;
     let primerFallo: Record<string, unknown> | null = null;
-    const detalleCadenas = [];
+    const detalleCadenas: { cadena: string; eventos: number; integro: boolean; ultimoHash: string }[] = [];
 
     for (const cadena of cadenas) {
       const eventos = await this.prisma.eventoAuditoria.findMany({
