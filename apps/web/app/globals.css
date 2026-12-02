@@ -147,4 +147,25 @@
   html {
     @apply font-sans;
   }
+
+  [data-slot="card"] {
+    transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 200ms ease;
+  }
+
+  [data-slot="card"]:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 10px 24px -10px color-mix(in srgb, var(--primary) 22%, transparent);
+  }
+
+  @media (prefers-reduced-motion: reduce), print {
+    [data-slot="card"] {
+      transition: none;
+    }
+    [data-slot="card"]:hover {
+      transform: none;
+      box-shadow: none;
+    }
+  }
 }

@@ -29,14 +29,23 @@ export function AppHeader() {
   return (
     <header className="flex h-16 items-center justify-between gap-4 border-b border-border bg-card px-6 print:hidden">
       <div className="flex items-center gap-2">
-        <Badge variant="secondary" className="border border-border bg-accent text-accent-foreground font-medium">
+        <Badge
+          variant="secondary"
+          className="border border-border bg-accent text-accent-foreground font-medium transition-all duration-200 hover:scale-[1.02] hover:border-primary/40"
+        >
           {rol ? `${rol.nombre} · Tiempo Real` : "Red Metropolitana · Modo Demo"}
         </Badge>
       </div>
       <div className="flex items-center gap-4">
-        <Bell className="size-5 text-primary" />
-        <div className="flex items-center gap-2.5">
-          <Avatar className="size-8 border border-border">
+        <button
+          type="button"
+          aria-label="Notificaciones"
+          className="rounded-lg p-1.5 text-primary transition-all duration-200 hover:scale-110 hover:rotate-6 hover:bg-accent"
+        >
+          <Bell className="size-5" />
+        </button>
+        <div className="group flex items-center gap-2.5 rounded-lg px-2 py-1 transition-colors duration-200 hover:bg-muted/60">
+          <Avatar className="size-8 border border-border transition-all duration-200 group-hover:scale-105 group-hover:ring-2 group-hover:ring-primary/30">
             <AvatarFallback className="bg-primary text-xs font-semibold text-primary-foreground">
               {iniciales}
             </AvatarFallback>
@@ -47,12 +56,23 @@ export function AppHeader() {
           </div>
         </div>
         {rol ? (
-          <Button variant="outline" size="sm" onClick={handleSalir} title="Cerrar sesión y volver al menú de ingreso">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleSalir}
+            title="Cerrar sesión y volver al menú de ingreso"
+            className="transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-xs"
+          >
             <LogOut className="mr-1.5 size-4" />
             Cerrar sesión
           </Button>
         ) : (
-          <Button variant="outline" size="sm" asChild>
+          <Button
+            variant="outline"
+            size="sm"
+            asChild
+            className="transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-xs"
+          >
             <Link href="/ingresar">
               <LogIn className="mr-1.5 size-4" />
               Ingresar

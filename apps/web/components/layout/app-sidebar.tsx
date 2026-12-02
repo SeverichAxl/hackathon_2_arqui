@@ -14,8 +14,8 @@ export function AppSidebar() {
 
   return (
     <aside className="hidden w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:flex print:hidden">
-      <div className="flex items-center gap-3 border-b border-sidebar-border px-6 py-5">
-        <div className="flex size-9 items-center justify-center rounded-xl bg-sidebar-primary text-sidebar-primary-foreground shadow-sm">
+      <div className="group flex items-center gap-3 border-b border-sidebar-border px-6 py-5">
+        <div className="flex size-9 items-center justify-center rounded-xl bg-sidebar-primary text-sidebar-primary-foreground shadow-sm transition-transform duration-200 group-hover:scale-105 group-hover:rotate-3">
           <Navigation className="size-5" />
         </div>
         <div>
@@ -32,19 +32,24 @@ export function AppSidebar() {
               key={item.href}
               href={item.href}
               className={cn(
-                "flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors",
+                "group flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-all duration-200",
                 active
                   ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground shadow-xs"
-                  : "text-sidebar-foreground/75 hover:bg-sidebar-accent/40 hover:text-sidebar-foreground",
+                  : "text-sidebar-foreground/75 hover:translate-x-1 hover:bg-sidebar-accent/40 hover:text-sidebar-foreground",
               )}
             >
-              <Icon className={cn("size-4", active ? "text-sidebar-primary" : "text-sidebar-foreground/60")} />
+              <Icon
+                className={cn(
+                  "size-4 transition-transform duration-200 group-hover:scale-110",
+                  active ? "text-sidebar-primary" : "text-sidebar-foreground/60 group-hover:text-sidebar-primary",
+                )}
+              />
               {item.title}
             </Link>
           );
         })}
       </nav>
-      <div className="border-t border-sidebar-border px-6 py-4">
+      <div className="border-t border-sidebar-border px-6 py-4 transition-colors duration-200 hover:bg-white/5">
         <p className="text-xs font-medium text-sidebar-primary">
           {rol ? `Perfil: ${rol.nombre}` : "UrbanFlow Technologies"}
         </p>
