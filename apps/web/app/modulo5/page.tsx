@@ -113,9 +113,8 @@ export default function Modulo5Page() {
   const cargarDatos = useCallback(async () => {
     setLoading(true);
     try {
-      const [c, p, r, n] = await Promise.all([
+      const [c, r, n] = await Promise.all([
         api.get<Corredor[]>("m5", "/corredores"),
-        api.get<PrediccionApi[]>("m5", "/predicciones"),
         api.get<ReenrutamientoApi[]>("m5", "/reenrutamientos"),
         api.get<NotificacionApi[]>("m5", "/notificaciones"),
       ]);
@@ -123,7 +122,18 @@ export default function Modulo5Page() {
       if (c.length > 0 && !c.some((item) => String(item.id) === corredorSelId)) {
         setCorredorSelId(String(c[0].id));
       }
-      setPredicciones(p);
+
+      // ms-modulo5 exige numeric string en corredorId en GET /predicciones
+      const predsPorCorredor = await Promise.all(
+        c.map((cor) =>
+          api.get<PrediccionApi[]>("m5", `/predicciones?corredorId=${cor.id}`).catch(() => []),
+        ),
+      );
+      const todasPreds = predsPorCorredor
+        .flat()
+        .sort((a, b) => new Date(b.generadaEn).getTime() - new Date(a.generadaEn).getTime());
+
+      setPredicciones(todasPreds);
       setReenrutamientos(r);
       setNotificaciones(n);
       setConectadoApi(true);
