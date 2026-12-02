@@ -43,4 +43,5 @@ export class AlternativaDto {
   @ApiProperty() @Type(() => Number) @IsInt() @Min(1) origenId: number;
   @ApiProperty() @Type(() => Number) @IsInt() @Min(1) destinoId: number;
   @ApiPropertyOptional() @IsOptional() @IsString() @IsNotEmpty() evitarCorredor?: string;
+  @ApiPropertyOptional({ enum: ModoTransporte }) @IsOptional() @IsEnum(ModoTransporte) modo?: ModoTransporte;
 }

@@ -30,36 +30,51 @@ export class CongestionService {
     const ahora = new Date();
     const prediccion = await this.prisma.prediccion.create({ data: { corredorId: corredor.id, indiceCongestion: indice, nivel, modeloFuente: 'HEURISTICA_DEMO_SIN_S3', validaPara: new Date(ahora.getTime() + 1800000) } });
     if (dto.flujoActualVehHora !== undefined) await this.prisma.corredor.update({ where: { id: corredor.id }, data: { flujoActualVehHora: flujo } });
-    // No se inventan vehículos: la integración con transporte debe aportar los afectados.
-    return { prediccion, reenrutamientosDisparados: 0, notificacionesEnviadas: 0, aviso: indice >= 0.7 ? 'Pendiente obtener vehículos afectados del servicio de transporte' : null };
+    if (indice < 0.7) return { prediccion, reenrutamientosDisparados: 0, notificacionesEnviadas: 0 };
+    try {
+      const base = process.env.MS_MODULO2_URL ?? 'http://localhost:3002';
+      const respuesta = await fetch(`${base}/vehiculos?activo=true&tipo=BUS&corredor=${encodeURIComponent(corredor.nombre)}`, { signal: AbortSignal.timeout(2000) });
+      if (!respuesta.ok) throw new Error(`Transporte respondió ${respuesta.status}`);
+      const vehiculos = await respuesta.json() as Array<{ codigo: string; lineaCodigo: string | null; conductor: string; rutaActual: string | null }>;
+      const resultados = await Promise.allSettled(vehiculos.filter(v => v.lineaCodigo && v.conductor).map(v => {
+        const ruta = this.interpretarRuta(v.rutaActual);
+        return this.crearReenrutamiento({ corredorId: corredor.id, vehiculoCodigo: v.codigo, lineaCodigo: v.lineaCodigo!, conductor: v.conductor, motivo: 'CONGESTION_PREDICHA', ...ruta }, ahora, prediccion.id);
+      }));
+      const emitidas = resultados.filter(r => r.status === 'fulfilled' && r.value.estado === 'EMITIDA').length;
+      return { prediccion, reenrutamientosDisparados: emitidas, notificacionesEnviadas: 0, avisos: resultados.filter(r => r.status === 'rejected' || r.value.estado === 'FALLIDA').length };
+    } catch {
+      return { prediccion, reenrutamientosDisparados: 0, notificacionesEnviadas: 0, aviso: 'No se pudo consultar transporte; reintente la detección' };
+    }
   }
   predicciones(corredorId?: number) { return this.prisma.prediccion.findMany({ where: corredorId ? { corredorId } : {}, orderBy: { generadaEn: 'desc' } }); }
-  async crearReenrutamiento(dto: ReenrutamientoDto, tsDeteccion = new Date()) {
+  async crearReenrutamiento(dto: ReenrutamientoDto, tsDeteccion = new Date(), prediccionId?: number) {
     const corredor = await this.corredor(dto.corredorId);
     let alternativa = dto.rutaAlternativa;
     if (!alternativa && dto.origenId && dto.destinoId) {
       try {
         const base = process.env.MS_MODULO1_URL ?? 'http://localhost:3001';
-        const url = `${base}/rutas/alternativa?origenId=${dto.origenId}&destinoId=${dto.destinoId}&evitarCorredor=${encodeURIComponent(corredor.codigo)}`;
+        const url = `${base}/rutas/alternativa?origenId=${dto.origenId}&destinoId=${dto.destinoId}&evitarCorredor=${encodeURIComponent(corredor.codigo)}&modo=BUS`;
         const respuesta = await fetch(url, { signal: AbortSignal.timeout(1500) });
-        if (respuesta.ok) alternativa = await respuesta.json() as Record<string, unknown>;
+        if (respuesta.ok) alternativa = { ...await respuesta.json() as Record<string, unknown>, origenId: dto.origenId, destinoId: dto.destinoId };
       } catch { /* se registra el fallo */ }
     }
-    const emitida = !!alternativa;
+    // Un plan multimodal para pasajeros no es una ruta que pueda recorrer un bus.
+    const tramos = alternativa?.tramos;
+    const emitida = Array.isArray(tramos) && tramos.length > 0 && tramos.every(t => t && typeof t === 'object' && t.modo === 'BUS');
     const orden = await this.prisma.reenrutamiento.create({ data: {
-      corredorId: dto.corredorId, vehiculoCodigo: dto.vehiculoCodigo, lineaCodigo: dto.lineaCodigo, conductor: dto.conductor,
+      corredorId: dto.corredorId, prediccionId, vehiculoCodigo: dto.vehiculoCodigo, lineaCodigo: dto.lineaCodigo, conductor: dto.conductor,
       motivo: dto.motivo, rutaAnterior: (dto.rutaAnterior ?? {}) as Prisma.InputJsonValue,
       rutaAlternativa: (alternativa ?? {}) as Prisma.InputJsonValue, tsDeteccion, estado: emitida ? 'EMITIDA' : 'FALLIDA',
     } });
-    await this.publicarOrden(orden, emitida ? 'EMITIDO' : 'FALLIDO', corredor.codigo);
+    if (emitida) await this.publicarOrden(orden, 'EMITIDO', corredor.codigo);
     if (emitida) {
       const notificacion = await this.prisma.notificacion.create({ data: { destinoTipo: 'CONDUCTOR', destinatario: dto.conductor, lineaCodigo: dto.lineaCodigo, tipo: 'ORDEN_RUTA', canal: 'WEBSOCKET', mensaje: `Nueva ruta para ${dto.vehiculoCodigo}` } });
-      await this.eventos.publicar('notificacion.enviada', { notificacionId: notificacion.id, destinatario: dto.conductor });
+      // La bandeja persiste la orden; todavía no existe entrega WebSocket/push.
     }
     return orden;
   }
   async publicarOrden(orden: any, etapa: string, corredorCodigo: string) {
-    await this.eventos.publicar('bus.reenrutado', { eventoOrigenId: randomUUID(), cadena: 'REENRUTAMIENTO', tipo: 'REENRUTAMIENTO', etapa, correlacionId: orden.correlacionId, servicioOrigen: 'ms-congestion', entidad: 'Reenrutamiento', entidadId: String(orden.id), corredorCodigo, vehiculoCodigo: orden.vehiculoCodigo, payloadAntes: orden.rutaAnterior, payloadDespues: { corredorCodigo, rutaAlternativa: orden.rutaAlternativa, estado: orden.estado } });
+    await this.eventos.publicar('bus.reenrutado', { eventoOrigenId: randomUUID(), cadena: 'REENRUTAMIENTO', tipo: 'REENRUTAMIENTO', etapa, correlacionId: orden.correlacionId, servicioOrigen: 'ms-congestion', entidad: 'Reenrutamiento', entidadId: String(orden.id), corredorCodigo, vehiculoCodigo: orden.vehiculoCodigo, rutaAlternativa: orden.rutaAlternativa, payloadAntes: orden.rutaAnterior, payloadDespues: { corredorCodigo, rutaAlternativa: orden.rutaAlternativa, estado: orden.estado } });
   }
   reenrutamientos() { return this.prisma.reenrutamiento.findMany({ orderBy: { tsDeteccion: 'desc' } }); }
   async ack(id: number, conductor?: string) {
@@ -87,8 +102,28 @@ export class CongestionService {
   }
   async retraso(payload: Record<string, unknown>) {
     const codigo = payload.corredor;
-    const corredor = typeof codigo === 'string' ? await this.prisma.corredor.findUnique({ where: { codigo } }) : null;
+    const corredor = typeof codigo === 'string' ? await this.prisma.corredor.findFirst({ where: { activo: true, OR: [{ codigo: { equals: codigo, mode: 'insensitive' } }, { nombre: { equals: codigo, mode: 'insensitive' } }] } }) : null;
     if (!corredor || typeof payload.codigo !== 'string' || typeof payload.lineaCodigo !== 'string' || typeof payload.conductor !== 'string') throw new BadRequestException('Evento bus.retraso requiere corredor, código, línea y conductor');
-    return this.crearReenrutamiento({ corredorId: corredor.id, vehiculoCodigo: payload.codigo, lineaCodigo: payload.lineaCodigo, conductor: payload.conductor, motivo: 'RETRASO' });
+    const base = process.env.MS_MODULO2_URL ?? 'http://localhost:3002';
+    let ruta: ReturnType<CongestionService['interpretarRuta']> = {};
+    try {
+      const respuesta = await fetch(`${base}/vehiculos?activo=true&corredor=${encodeURIComponent(corredor.nombre)}`, { signal: AbortSignal.timeout(1500) });
+      if (respuesta.ok) {
+        const vehiculos = await respuesta.json() as Array<{ codigo: string; rutaActual: string | null }>;
+        ruta = this.interpretarRuta(vehiculos.find(v => v.codigo === payload.codigo)?.rutaActual ?? null);
+      }
+    } catch { /* La orden quedará fallida si faltan extremos. */ }
+    const ts = typeof payload.ts === 'string' ? new Date(payload.ts) : new Date();
+    return this.crearReenrutamiento({ corredorId: corredor.id, vehiculoCodigo: payload.codigo, lineaCodigo: payload.lineaCodigo, conductor: payload.conductor, motivo: 'RETRASO', ...ruta }, Number.isNaN(ts.getTime()) ? new Date() : ts);
+  }
+  private interpretarRuta(rutaActual: string | null): { origenId?: number; destinoId?: number; rutaAnterior?: Record<string, unknown> } {
+    if (!rutaActual) return {};
+    try {
+      const ruta = JSON.parse(rutaActual) as Record<string, unknown>;
+      if (!ruta || typeof ruta !== 'object' || Array.isArray(ruta)) return {};
+      const origenId = Number(ruta.origenId), destinoId = Number(ruta.destinoId);
+      if (!Number.isInteger(origenId) || origenId < 1 || !Number.isInteger(destinoId) || destinoId < 1) return { rutaAnterior: ruta };
+      return { origenId, destinoId, rutaAnterior: ruta };
+    } catch { return {}; }
   }
 }

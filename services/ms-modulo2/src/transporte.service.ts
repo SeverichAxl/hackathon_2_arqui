@@ -1,10 +1,10 @@
-import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { ComandoSemaforo } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { EventosService } from './eventos/eventos.service';
 import { PrismaService } from './prisma/prisma.service';
 import { SemaforosService } from './semaforos.service';
-import { CreateVehiculoDto, TIPOS_EMERGENCIA, RegistrarPosicionDto } from './transporte.dto';
+import { ActualizarRutaDto, CreateVehiculoDto, TIPOS_EMERGENCIA, RegistrarPosicionDto } from './transporte.dto';
 
 export const UMBRAL_RETRASO_MIN = 5;
 
@@ -53,6 +53,22 @@ export class TransporteService {
   async bajaVehiculo(id: number) {
     await this.obtenerVehiculo(id);
     return this.prisma.vehiculo.update({ where: { id }, data: { activo: false } });
+  }
+
+  async asignarRuta(id: number, dto: ActualizarRutaDto) {
+    const vehiculo = await this.obtenerVehiculo(id);
+    if (!vehiculo.activo) throw new ConflictException('El vehículo está dado de baja');
+    if (dto.origenId === dto.destinoId) throw new BadRequestException('El origen y el destino deben ser diferentes');
+    const base = process.env.MS_MODULO1_URL ?? 'http://localhost:3001';
+    let respuestas: Response[];
+    try {
+      respuestas = await Promise.all([dto.origenId, dto.destinoId].map(nodo => fetch(`${base}/nodos/${nodo}`, { signal: AbortSignal.timeout(1500) })));
+    } catch { throw new ServiceUnavailableException('No se pudo consultar el servicio de rutas'); }
+    if (respuestas.some(r => r.status === 404)) throw new BadRequestException('Origen o destino no existe');
+    if (respuestas.some(r => !r.ok)) throw new ServiceUnavailableException('El servicio de rutas no está disponible');
+    const nodos = await Promise.all(respuestas.map(r => r.json() as Promise<{ activo: boolean }>));
+    if (nodos.some(n => !n.activo)) throw new BadRequestException('Origen y destino deben estar activos');
+    return this.prisma.vehiculo.update({ where: { id }, data: { rutaActual: JSON.stringify(dto) } });
   }
 
   async ultimaPosicion(id: number) {

@@ -5,6 +5,16 @@ import { IsBoolean, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, Max
 export const TIPOS_VEHICULO = ['BUS', 'METRO', 'AMBULANCIA', 'BOMBEROS', 'POLICIA'] as const;
 export const TIPOS_EMERGENCIA = ['AMBULANCIA', 'BOMBEROS', 'POLICIA'];
 
+export class ActualizarRutaDto {
+  @ApiProperty({ example: 1, description: 'ID del nodo de origen en M1' })
+  @IsInt() @Min(1)
+  origenId: number;
+
+  @ApiProperty({ example: 6, description: 'ID del nodo de destino en M1' })
+  @IsInt() @Min(1)
+  destinoId: number;
+}
+
 export class CreateVehiculoDto {
   @ApiProperty({ example: 'BUS-103' })
   @IsString()
