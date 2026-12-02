@@ -37,7 +37,7 @@ export class RutasController {
   constructor(private readonly rutas: RutasService) {}
   @Post('planificar') @ApiOperation({ summary: 'Hasta tres opciones únicas por tiempo, costo y CO₂' })
   planificar(@Body() dto: PlanificarDto) { return this.rutas.planificar(dto); }
-  @Get('alternativa') alternativa(@Query() dto: AlternativaDto) { return this.rutas.alternativa(dto.origenId, dto.destinoId, dto.evitarCorredor); }
+  @Get('alternativa') alternativa(@Query() dto: AlternativaDto) { return this.rutas.alternativa(dto.origenId, dto.destinoId, dto.evitarCorredor, dto.modo); }
   @Get('historial') historial() { return this.rutas.historial(); }
   @Post(':id/iniciar') iniciar(@Param('id', ParseIntPipe) id: number, @Body() dto: IniciarViajeDto) { return this.rutas.iniciar(id, dto.ciudadanoRef); }
   @Patch(':id/finalizar') finalizar(@Param('id', ParseIntPipe) id: number) { return this.rutas.finalizar(id); }

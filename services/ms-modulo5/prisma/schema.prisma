@@ -22,3 +22,61 @@ model Registro {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 }
+
+model Corredor {
+  id Int @id @default(autoincrement())
+  codigo String @unique
+  nombre String
+  capacidadVehHora Int
+  flujoActualVehHora Int
+  velocidadMediaKmh Float @default(0)
+  activo Boolean @default(true)
+  predicciones Prediccion[]
+  reenrutamientos Reenrutamiento[]
+}
+
+model Prediccion {
+  id Int @id @default(autoincrement())
+  corredorId Int
+  corredor Corredor @relation(fields: [corredorId], references: [id])
+  horizonteMin Int @default(30)
+  indiceCongestion Float
+  nivel String
+  confianza Float?
+  modeloFuente String
+  validaPara DateTime
+  generadaEn DateTime @default(now())
+  reenrutamientos Reenrutamiento[]
+}
+
+model Reenrutamiento {
+  id Int @id @default(autoincrement())
+  correlacionId String @unique @default(uuid())
+  prediccionId Int?
+  prediccion Prediccion? @relation(fields: [prediccionId], references: [id])
+  corredorId Int
+  corredor Corredor @relation(fields: [corredorId], references: [id])
+  vehiculoCodigo String
+  lineaCodigo String
+  conductor String
+  motivo String
+  rutaAnterior Json
+  rutaAlternativa Json
+  tsDeteccion DateTime
+  tsEmision DateTime @default(now())
+  tsAck DateTime?
+  slaMs Int?
+  estado String
+}
+
+model Notificacion {
+  id Int @id @default(autoincrement())
+  destinoTipo String
+  destinatario String
+  lineaCodigo String?
+  tipo String
+  canal String
+  mensaje String
+  leida Boolean @default(false)
+  enviadaEn DateTime @default(now())
+}

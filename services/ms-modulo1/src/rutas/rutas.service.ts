@@ -91,9 +91,10 @@ export class RutasService {
     return { planId: plan.id, criterio: dto.criterio, opciones };
   }
 
-  async alternativa(origenId: number, destinoId: number, evitarCorredor?: string) {
+  async alternativa(origenId: number, destinoId: number, evitarCorredor?: string, modo?: ModoTransporte) {
     await this.extremos(origenId, destinoId);
-    const camino = buscarCamino(await this.grafo(), origenId, destinoId, CriterioRuta.TIEMPO, evitarCorredor);
+    const tramos = await this.grafo();
+    const camino = buscarCamino(modo ? tramos.filter(t => t.modo === modo) : tramos, origenId, destinoId, CriterioRuta.TIEMPO, evitarCorredor);
     if (!camino?.length) throw new NotFoundException('No existe una ruta alternativa activa que evite el corredor indicado');
     return describirOpcion(camino, CriterioRuta.TIEMPO);
   }

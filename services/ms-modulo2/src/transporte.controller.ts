@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Query } from '@nestjs/common';
 import { ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
-import { CreateVehiculoDto, RegistrarPosicionDto } from './transporte.dto';
+import { ActualizarRutaDto, CreateVehiculoDto, RegistrarPosicionDto } from './transporte.dto';
 import { TransporteService } from './transporte.service';
 
 @ApiTags('transporte')
@@ -28,6 +28,12 @@ export class TransporteController {
   @Patch('vehiculos/:id/baja')
   bajaVehiculo(@Param('id', ParseIntPipe) id: number) {
     return this.service.bajaVehiculo(id);
+  }
+
+  @Patch('vehiculos/:id/ruta')
+  @ApiOperation({ summary: 'Asignar origen y destino de la ruta del vehículo' })
+  asignarRuta(@Param('id', ParseIntPipe) id: number, @Body() dto: ActualizarRutaDto) {
+    return this.service.asignarRuta(id, dto);
   }
 
   @Post('telemetria/posiciones')
