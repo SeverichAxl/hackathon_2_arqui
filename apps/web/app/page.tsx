@@ -96,7 +96,11 @@ export default function PanelAnaliticaPage() {
       </div>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-3">
-        <DonutChartCard title="Rutas por modo" data={rutas.data.porModo} centroLabel="rutas" />
+        <DonutChartCard
+          title="Viajes por modo"
+          data={rutas.data.porModo.filter((p) => p.cantidad > 0).map((p) => ({ nombre: p.modo, cantidad: p.cantidad }))}
+          centroLabel="viajes"
+        />
         <DonutChartCard title="Pagos por método" data={pagos.data.porMetodoPago} centroLabel="viajes" />
         <DonutChartCard
           title="Micromovilidad"

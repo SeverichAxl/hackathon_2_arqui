@@ -95,10 +95,10 @@ export const mockStatsRutas: StatsRutas = {
   rutasPlanificadas: 142,
   co2EvitadoTotalG: 184_300,
   porModo: [
-    { nombre: "BUS", cantidad: 64 },
-    { nombre: "METRO", cantidad: 48 },
-    { nombre: "SCOOTER", cantidad: 21 },
-    { nombre: "CAMINATA", cantidad: 9 },
+    { modo: "BUS", cantidad: 64 },
+    { modo: "METRO", cantidad: 48 },
+    { modo: "SCOOTER", cantidad: 21 },
+    { modo: "CAMINATA", cantidad: 9 },
   ],
 };
 

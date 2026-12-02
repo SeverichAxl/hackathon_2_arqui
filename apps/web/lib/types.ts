@@ -43,6 +43,10 @@ export interface Arista {
 }
 
 export interface TramoRuta {
+  aristaId?: number;
+  origenId?: number;
+  destinoId?: number;
+  distanciaKm?: number;
   origen: string;
   destino: string;
   modo: ModoTransporte;
@@ -96,7 +100,8 @@ export interface StatsRutas {
   tramosActivos: number;
   rutasPlanificadas: number;
   co2EvitadoTotalG: number;
-  porModo: Conteo[];
+  /** ms-rutas devuelve { modo, cantidad } (viajes finalizados por modo) */
+  porModo: { modo: ModoTransporte; cantidad: number }[];
 }
 
 /* ───────────── m2 · ms-transporte ───────────── */
