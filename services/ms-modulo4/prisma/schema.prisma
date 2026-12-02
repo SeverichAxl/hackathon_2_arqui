@@ -1,5 +1,4 @@
-// Módulo 4 – ms-movilidad (Scooters, Bicicletas y Carpooling)
-// TODO Laura: adaptar según contracts/modulo4.md (Unidad, Reserva, ReporteDanio)
+// Módulo 4 – ms-movilidad (MVP 2 - 70%: Scooters, Bicicletas Compartidas y Carpooling)
 generator client {
   provider = "prisma-client-js"
 }
@@ -9,16 +8,52 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-model Registro {
-  id          Int      @id @default(autoincrement())
-  codigo      String   @unique
-  nombre      String
-  descripcion String?
-  categoria   String   @default("General")
-  monto       Decimal  @default(0) @db.Decimal(12, 2)
-  fecha       DateTime @default(now())
-  metadata    Json?
-  activo      Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+model Unidad {
+  id            Int            @id @default(autoincrement())
+  codigo        String         @unique
+  tipo          String         // SCOOTER | BICI | CARPOOLING
+  proveedor     String
+  zona          String
+  estado        String         @default("DISPONIBLE") // DISPONIBLE | RESERVADA | EN_USO | DANADA
+  bateriaPct    Int            @default(100)
+  lat           Float
+  lng           Float
+  activo        Boolean        @default(true)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  reservas      Reserva[]
+  reportesDanio ReporteDanio[]
+
+  @@index([estado, tipo, activo])
+  @@index([zona])
+}
+
+model Reserva {
+  id                     Int       @id @default(autoincrement())
+  unidadId               Int
+  unidad                 Unidad    @relation(fields: [unidadId], references: [id])
+  usuario                String
+  metodoDesbloqueo       String?   // QR | APP
+  estado                 String    @default("ACTIVA") // ACTIVA | EN_USO | FINALIZADA | EXPIRADA | CANCELADA
+  creadaEn               DateTime  @default(now())
+  expiraEn               DateTime
+  desbloqueadaEn         DateTime?
+  finalizadaEn           DateTime?
+  distanciaM             Int?
+  ubicacionUsuarioPurgada Boolean  @default(false)
+
+  @@index([estado, unidadId])
+}
+
+model ReporteDanio {
+  id           Int      @id @default(autoincrement())
+  unidadId     Int
+  unidad       Unidad   @relation(fields: [unidadId], references: [id])
+  reportadoPor String
+  descripcion  String
+  severidad    String   // BAJA | MEDIA | ALTA | CRITICA
+  estado       String   @default("ABIERTO") // ABIERTO | EN_REPARACION | CERRADO
+  ts           DateTime @default(now())
+
+  @@index([unidadId, estado])
 }
