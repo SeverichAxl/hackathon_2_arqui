@@ -41,37 +41,40 @@ import { api } from "@/lib/api";
 interface Unidad {
   id: number;
   codigo: string;
-  tipo: "SCOOTER" | "BICI" | "CARPOOLING" | string;
+  tipo: string;
   proveedor: string;
   zona: string;
-  estado: "DISPONIBLE" | "RESERVADA" | "EN_USO" | "DANADA" | string;
+  estado: string;
   bateriaPct: number;
   lat: number;
   lng: number;
   activo: boolean;
 }
 
-interface Reserva {
+interface ReservaApi {
   id: number;
   unidadId: number;
-  unidadCodigo: string;
   usuario: string;
   metodoDesbloqueo?: string | null;
-  estado: "ACTIVA" | "EN_USO" | "FINALIZADA" | "EXPIRADA" | "CANCELADA" | string;
+  estado: string;
   creadaEn: string;
   expiraEn: string;
   distanciaM?: number | null;
   ubicacionUsuarioPurgada: boolean;
+  unidad?: { codigo: string; tipo: string; zona: string };
+  unidadCodigo?: string;
 }
 
-interface ReporteDanio {
+interface ReporteDanioApi {
   id: number;
-  unidadCodigo: string;
+  unidadId: number;
   reportadoPor: string;
   descripcion: string;
-  severidad: "BAJA" | "MEDIA" | "ALTA" | "CRITICA" | string;
+  severidad: string;
   estado: string;
   ts: string;
+  unidad?: { codigo: string; tipo: string };
+  unidadCodigo?: string;
 }
 
 const MOCK_UNIDADES: Unidad[] = [
@@ -99,76 +102,13 @@ const MOCK_UNIDADES: Unidad[] = [
     lng: -68.1322,
     activo: true,
   },
-  {
-    id: 3,
-    codigo: "BIC-045",
-    tipo: "BICI",
-    proveedor: "EcoBici Metropolitana",
-    zona: "Sopocachi",
-    estado: "DISPONIBLE",
-    bateriaPct: 100,
-    lat: -16.5122,
-    lng: -68.1288,
-    activo: true,
-  },
-  {
-    id: 4,
-    codigo: "SCT-209",
-    tipo: "SCOOTER",
-    proveedor: "UrbanScoot",
-    zona: "Obrajes",
-    estado: "EN_USO",
-    bateriaPct: 62,
-    lat: -16.5241,
-    lng: -68.1092,
-    activo: true,
-  },
-  {
-    id: 5,
-    codigo: "CAR-012",
-    tipo: "CARPOOLING",
-    proveedor: "ComparteLaPaz",
-    zona: "Zona Sur",
-    estado: "DISPONIBLE",
-    bateriaPct: 95,
-    lat: -16.535,
-    lng: -68.089,
-    activo: true,
-  },
-];
-
-const MOCK_RESERVAS: Reserva[] = [
-  {
-    id: 101,
-    unidadId: 4,
-    unidadCodigo: "SCT-209",
-    usuario: "ciudadano.luis@urbanflow.bo",
-    metodoDesbloqueo: "QR",
-    estado: "EN_USO",
-    creadaEn: new Date(Date.now() - 480000).toISOString(),
-    expiraEn: new Date(Date.now() + 120000).toISOString(),
-    distanciaM: 1450,
-    ubicacionUsuarioPurgada: false,
-  },
-];
-
-const MOCK_DANIOS: ReporteDanio[] = [
-  {
-    id: 1,
-    unidadCodigo: "SCT-198",
-    reportadoPor: "ciudadano.ana@urbanflow.bo",
-    descripcion: "Freno trasero suelto en estación El Prado",
-    severidad: "ALTA",
-    estado: "ABIERTO",
-    ts: new Date(Date.now() - 3600000).toISOString(),
-  },
 ];
 
 export default function Modulo4Page() {
   const [unidades, setUnidades] = useState<Unidad[]>(MOCK_UNIDADES);
-  const [reservas, setReservas] = useState<Reserva[]>(MOCK_RESERVAS);
-  const [danios, setDanios] = useState<ReporteDanio[]>(MOCK_DANIOS);
-  const [modoMock, setModoMock] = useState(true);
+  const [reservas, setReservas] = useState<ReservaApi[]>([]);
+  const [danios, setDanios] = useState<ReporteDanioApi[]>([]);
+  const [conectadoApi, setConectadoApi] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const [tipoFiltro, setTipoFiltro] = useState("TODOS");
@@ -189,16 +129,16 @@ export default function Modulo4Page() {
     setLoading(true);
     try {
       const [u, r, d] = await Promise.all([
-        api.get<Unidad[]>("m4", "/unidades"),
-        api.get<Reserva[]>("m4", "/reservas"),
-        api.get<ReporteDanio[]>("m4", "/danios"),
+        api.get<Unidad[]>("m4", "/unidades?activo=true"),
+        api.get<ReservaApi[]>("m4", "/reservas"),
+        api.get<ReporteDanioApi[]>("m4", "/danios"),
       ]);
-      if (Array.isArray(u)) setUnidades(u);
-      if (Array.isArray(r)) setReservas(r);
-      if (Array.isArray(d)) setDanios(d);
-      setModoMock(false);
+      setUnidades(u);
+      setReservas(r);
+      setDanios(d);
+      setConectadoApi(true);
     } catch {
-      setModoMock(true);
+      setConectadoApi(false);
     } finally {
       setLoading(false);
     }
@@ -223,95 +163,42 @@ export default function Modulo4Page() {
 
   const confirmarReserva = async () => {
     if (!unidadSel) return;
-    if (unidadSel.estado !== "DISPONIBLE" || unidadSel.bateriaPct < 20) {
-      toast.error("Regla: solo unidades DISPONIBLE con batería >= 20% pueden reservarse");
-      return;
-    }
-
-    if (!modoMock) {
-      try {
-        await api.post("m4", "/reservas", { unidadId: unidadSel.id, usuario: usuarioReserva });
-        toast.success(`Unidad ${unidadSel.codigo} reservada por 10 minutos`);
-        setReservaOpen(false);
-        cargarDatos();
-        return;
-      } catch {
-        // fallback local
-      }
-    }
-
-    const ahora = new Date();
-    const expira = new Date(ahora.getTime() + 10 * 60 * 1000);
-    setUnidades((prev) =>
-      prev.map((u) => (u.id === unidadSel.id ? { ...u, estado: "RESERVADA" } : u)),
-    );
-    setReservas((prev) => [
-      {
-        id: Date.now(),
+    try {
+      await api.post("m4", "/reservas", {
         unidadId: unidadSel.id,
-        unidadCodigo: unidadSel.codigo,
-        usuario: usuarioReserva,
-        metodoDesbloqueo: null,
-        estado: "ACTIVA",
-        creadaEn: ahora.toISOString(),
-        expiraEn: expira.toISOString(),
-        distanciaM: 0,
-        ubicacionUsuarioPurgada: false,
-      },
-      ...prev,
-    ]);
-    toast.success(`Unidad ${unidadSel.codigo} reservada (expira en 10 min)`);
-    setReservaOpen(false);
+        usuario: usuarioReserva.trim(),
+      });
+      toast.success(`Unidad ${unidadSel.codigo} reservada por 10 minutos`);
+      setReservaOpen(false);
+      await cargarDatos();
+    } catch {
+      // api.post muestra toast con el mensaje del backend (ej. batería < 20%)
+    }
   };
 
-  const desbloquearReserva = async (res: Reserva, metodo: "QR" | "APP") => {
-    if (new Date() > new Date(res.expiraEn)) {
-      toast.error("La reserva expiró (> 10 min). Unidad liberada.");
-      setReservas((prev) => prev.map((r) => (r.id === res.id ? { ...r, estado: "EXPIRADA" } : r)));
-      setUnidades((prev) => prev.map((u) => (u.id === res.unidadId ? { ...u, estado: "DISPONIBLE" } : u)));
-      return;
+  const desbloquearReserva = async (res: ReservaApi, metodo: "QR" | "APP") => {
+    try {
+      await api.patch("m4", `/reservas/${res.id}/desbloquear`, {
+        usuario: res.usuario,
+        metodo,
+      });
+      toast.success(`Unidad ${res.unidad?.codigo ?? res.unidadId} desbloqueada vía ${metodo}`);
+      await cargarDatos();
+    } catch {
+      await cargarDatos();
     }
-
-    if (!modoMock) {
-      try {
-        await api.patch("m4", `/reservas/${res.id}/desbloquear`, { usuario: res.usuario, metodo });
-        toast.success(`Desbloqueo remoto vía ${metodo} exitoso`);
-        cargarDatos();
-        return;
-      } catch {
-        // fallback local
-      }
-    }
-
-    setReservas((prev) =>
-      prev.map((r) => (r.id === res.id ? { ...r, estado: "EN_USO", metodoDesbloqueo: metodo } : r)),
-    );
-    setUnidades((prev) => prev.map((u) => (u.id === res.unidadId ? { ...u, estado: "EN_USO" } : u)));
-    toast.success(`Unidad ${res.unidadCodigo} desbloqueada remotamente (${metodo})`);
   };
 
-  const finalizarReserva = async (res: Reserva) => {
-    if (!modoMock) {
-      try {
-        await api.patch("m4", `/reservas/${res.id}/finalizar`, { distanciaM: 1800 });
-        toast.success("Viaje finalizado y rastro de ubicación anonimizado");
-        cargarDatos();
-        return;
-      } catch {
-        // fallback local
-      }
+  const finalizarReserva = async (res: ReservaApi) => {
+    try {
+      const fin = await api.patch<ReservaApi>("m4", `/reservas/${res.id}/finalizar`, {
+        distanciaM: 1850,
+      });
+      toast.success(`Viaje finalizado: usuario anonimizado (${fin.usuario}) y ubicación purgada`);
+      await cargarDatos();
+    } catch {
+      // api.patch ya notifica
     }
-
-    const anonId = `ANON-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
-    setReservas((prev) =>
-      prev.map((r) =>
-        r.id === res.id
-          ? { ...r, estado: "FINALIZADA", usuario: anonId, distanciaM: r.distanciaM || 1650, ubicacionUsuarioPurgada: true }
-          : r,
-      ),
-    );
-    setUnidades((prev) => prev.map((u) => (u.id === res.unidadId ? { ...u, estado: "DISPONIBLE" } : u)));
-    toast.success(`Uso finalizado: usuario anonimizado (${anonId}) y ubicación purgada`);
   };
 
   const confirmarDanio = async () => {
@@ -319,42 +206,19 @@ export default function Modulo4Page() {
       toast.error("Describe el daño observado");
       return;
     }
-
-    if (!modoMock) {
-      try {
-        await api.post("m4", `/unidades/${danioUnidad.id}/danios`, {
-          reportadoPor: "operador.campo",
-          descripcion: danioDesc,
-          severidad: danioSeveridad,
-        });
-        toast.warning(`Unidad ${danioUnidad.codigo} marcada como DANADA`);
-        setDanioOpen(false);
-        setDanioDesc("");
-        cargarDatos();
-        return;
-      } catch {
-        // fallback local
-      }
-    }
-
-    setUnidades((prev) =>
-      prev.map((u) => (u.id === danioUnidad.id ? { ...u, estado: "DANADA" } : u)),
-    );
-    setDanios((prev) => [
-      {
-        id: Date.now(),
-        unidadCodigo: danioUnidad.codigo,
-        reportadoPor: "operador@urbanflow.bo",
-        descripcion: danioDesc,
+    try {
+      await api.post("m4", `/unidades/${danioUnidad.id}/danios`, {
+        reportadoPor: "operador.campo@urbanflow.bo",
+        descripcion: danioDesc.trim(),
         severidad: danioSeveridad,
-        estado: "ABIERTO",
-        ts: new Date().toISOString(),
-      },
-      ...prev,
-    ]);
-    toast.warning(`Unidad ${danioUnidad.codigo} bloqueada como DANADA`);
-    setDanioOpen(false);
-    setDanioDesc("");
+      });
+      toast.warning(`Unidad ${danioUnidad.codigo} bloqueada como DANADA`);
+      setDanioOpen(false);
+      setDanioDesc("");
+      await cargarDatos();
+    } catch {
+      // api.post notifica
+    }
   };
 
   const disponiblesCount = unidades.filter((u) => u.estado === "DISPONIBLE" && u.bateriaPct >= 20).length;
@@ -366,7 +230,7 @@ export default function Modulo4Page() {
       <div className="space-y-6">
         <PageHeader
           title="Movilidad Compartida (Scooters, Bicis & Carpooling)"
-          description="Disponibilidad en tiempo real, reservas (batería >= 20%, expira 10 min), desbloqueo remoto y reportes de daños."
+          description="Conectado a ms-movilidad (:3004): disponibilidad, reservas (batería >= 20%, 10 min), desbloqueo y privacidad."
           actions={
             <Button variant="outline" size="sm" onClick={cargarDatos} disabled={loading}>
               <RefreshCw className={`mr-2 size-4 ${loading ? "animate-spin" : ""}`} />
@@ -375,12 +239,20 @@ export default function Modulo4Page() {
           }
         />
 
-        {modoMock && (
-          <Alert className="border-primary/30 bg-accent/60">
-            <Radio className="size-4 text-primary" />
-            <AlertTitle>Modo simulación local activo (ms-modulo4)</AlertTitle>
+        {conectadoApi ? (
+          <Alert className="border-emerald-300 bg-emerald-50/70 text-emerald-900">
+            <CheckCircle2 className="size-4 text-emerald-600" />
+            <AlertTitle>Conectado a ms-modulo4 (API Real)</AlertTitle>
             <AlertDescription>
-              Operando con datos simulados del contrato `modulo4.md`. Prueba intentar reservar `SCT-202` (14% batería) para ver la validación de negocio en acción.
+              Operando directamente contra `/api/m4/unidades`, `/api/m4/reservas` y `/api/m4/danios`.
+            </AlertDescription>
+          </Alert>
+        ) : (
+          <Alert className="border-amber-300 bg-amber-50/70 text-amber-900">
+            <Radio className="size-4 text-amber-600" />
+            <AlertTitle>ms-modulo4 no responde en :3004 (vista previa)</AlertTitle>
+            <AlertDescription>
+              Levanta `services/ms-modulo4` (`npm run db:setup && npm run start:dev`) y presiona Actualizar Flota.
             </AlertDescription>
           </Alert>
         )}
@@ -394,7 +266,7 @@ export default function Modulo4Page() {
 
         <Tabs defaultValue="unidades" className="space-y-4">
           <TabsList>
-            <TabsTrigger value="unidades">Flota Compartida</TabsTrigger>
+            <TabsTrigger value="unidades">Flota Compartida ({unidades.length})</TabsTrigger>
             <TabsTrigger value="reservas">Reservas & Desbloqueo Remoto ({reservas.length})</TabsTrigger>
             <TabsTrigger value="danios">Reportes de Daños ({danios.length})</TabsTrigger>
           </TabsList>
@@ -526,7 +398,7 @@ export default function Modulo4Page() {
               <CardHeader className="pb-3">
                 <CardTitle className="text-base">Reservas, Desbloqueo Remoto y Privacidad al Finalizar</CardTitle>
                 <CardDescription>
-                  Al finalizar un uso, el identificador del ciudadano se anonimiza y se purga el rastro de ubicación.
+                  Al finalizar un uso, el backend anonimiza el usuario (`ANON-...`) y purga el rastro de ubicación.
                 </CardDescription>
               </CardHeader>
               <CardContent className="p-0">
@@ -544,7 +416,9 @@ export default function Modulo4Page() {
                   <TableBody>
                     {reservas.map((r) => (
                       <TableRow key={r.id}>
-                        <TableCell className="font-semibold">{r.unidadCodigo}</TableCell>
+                        <TableCell className="font-semibold">
+                          {r.unidad?.codigo ?? r.unidadCodigo ?? `#${r.unidadId}`}
+                        </TableCell>
                         <TableCell>
                           <p className="font-mono text-xs">{r.usuario}</p>
                           {r.ubicacionUsuarioPurgada && (
@@ -579,6 +453,13 @@ export default function Modulo4Page() {
                         </TableCell>
                       </TableRow>
                     ))}
+                    {reservas.length === 0 && (
+                      <TableRow>
+                        <TableCell colSpan={6} className="py-6 text-center text-sm text-muted-foreground">
+                          Sin reservas registradas aún.
+                        </TableCell>
+                      </TableRow>
+                    )}
                   </TableBody>
                 </Table>
               </CardContent>
@@ -604,7 +485,9 @@ export default function Modulo4Page() {
                   <TableBody>
                     {danios.map((d) => (
                       <TableRow key={d.id}>
-                        <TableCell className="font-semibold">{d.unidadCodigo}</TableCell>
+                        <TableCell className="font-semibold">
+                          {d.unidad?.codigo ?? d.unidadCodigo ?? `#${d.unidadId}`}
+                        </TableCell>
                         <TableCell>
                           <Badge variant={d.severidad === "ALTA" || d.severidad === "CRITICA" ? "destructive" : "outline"}>
                             {d.severidad}
@@ -615,6 +498,13 @@ export default function Modulo4Page() {
                         <TableCell className="text-xs">{new Date(d.ts).toLocaleString("es-BO")}</TableCell>
                       </TableRow>
                     ))}
+                    {danios.length === 0 && (
+                      <TableRow>
+                        <TableCell colSpan={5} className="py-6 text-center text-sm text-muted-foreground">
+                          Sin reportes de daños registrados.
+                        </TableCell>
+                      </TableRow>
+                    )}
                   </TableBody>
                 </Table>
               </CardContent>
@@ -628,7 +518,7 @@ export default function Modulo4Page() {
             <DialogHeader>
               <DialogTitle>Reservar Unidad – {unidadSel?.codigo}</DialogTitle>
               <DialogDescription>
-                La reserva tendrá una vigencia máxima de 10 minutos antes de expirar automáticamente.
+                Envía a `POST /api/m4/reservas`. Vigencia máxima de 10 minutos.
               </DialogDescription>
             </DialogHeader>
             <div className="grid gap-3 py-2">
@@ -652,7 +542,7 @@ export default function Modulo4Page() {
             <DialogHeader>
               <DialogTitle>Reportar Daño – {danioUnidad?.codigo}</DialogTitle>
               <DialogDescription>
-                La unidad pasará inmediatamente a estado DANADA y no podrá ser reservada.
+                Envía a `POST /api/m4/unidades/{danioUnidad?.id}/danios`. La unidad pasará a DANADA.
               </DialogDescription>
             </DialogHeader>
             <div className="grid gap-3 py-2">
