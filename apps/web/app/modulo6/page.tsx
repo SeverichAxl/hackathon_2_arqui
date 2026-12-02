@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PageHeader } from "@/components/shared/page-header";
+import { DataSourceBadge } from "@/components/widgets";
 import { PrintableDocument } from "@/components/shared/printable-document";
 import { api, type EventoAuditoria, type VerificacionIntegridad } from "@/lib/api";
 
@@ -18,6 +19,7 @@ export default function Modulo6Page() {
   const [cadenaFiltro, setCadenaFiltro] = useState<string>("TODAS");
   const [loading, setLoading] = useState(false);
   const [modoImpresion, setModoImpresion] = useState(false);
+  const [simulado, setSimulado] = useState(false);
 
   const cargarDatos = useCallback(async () => {
     setLoading(true);
@@ -29,7 +31,9 @@ export default function Modulo6Page() {
       ]);
       setEventos(lista);
       setVerificacion(verif);
+      setSimulado(false);
     } catch {
+      setSimulado(true);
       // Datos simulados del contrato mientras ms-modulo6 no esté levantado
       setEventos([
         {
@@ -118,6 +122,7 @@ Registro WORM (Write-Once, Read-Many): sin operaciones UPDATE ni DELETE habilita
           description="Trazabilidad append-only con hash encadenado SHA-256 para re-enrutamientos y cambios de tarifa."
         />
         <div className="flex items-center gap-2">
+          <DataSourceBadge isMock={simulado} />
           <Select value={cadenaFiltro} onValueChange={setCadenaFiltro}>
             <SelectTrigger className="w-48">
               <SelectValue placeholder="Filtrar cadena" />

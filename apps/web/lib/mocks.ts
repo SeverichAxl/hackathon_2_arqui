@@ -95,10 +95,10 @@ export const mockStatsRutas: StatsRutas = {
   rutasPlanificadas: 142,
   co2EvitadoTotalG: 184_300,
   porModo: [
-    { nombre: "BUS", cantidad: 64 },
-    { nombre: "METRO", cantidad: 48 },
-    { nombre: "SCOOTER", cantidad: 21 },
-    { nombre: "CAMINATA", cantidad: 9 },
+    { modo: "BUS", cantidad: 64 },
+    { modo: "METRO", cantidad: 48 },
+    { modo: "SCOOTER", cantidad: 21 },
+    { modo: "CAMINATA", cantidad: 9 },
   ],
 };
 
@@ -175,14 +175,14 @@ export const mockStatsPagos: StatsPagos = {
   recaudacionTotalBs: 4_512.5,
   ahorroCiudadanosBs: 1_830,
   porMetodoPago: [
-    { nombre: "NFC", cantidad: 640 },
-    { nombre: "APP", cantidad: 452 },
-    { nombre: "QR", cantidad: 192 },
+    { tipo: "NFC", cantidad: 640, recaudacionBs: 2_240 },
+    { tipo: "APP", cantidad: 452, recaudacionBs: 1_580 },
+    { tipo: "QR", cantidad: 192, recaudacionBs: 692.5 },
   ],
   porModo: [
-    { nombre: "BUS", cantidad: 702 },
-    { nombre: "METRO", cantidad: 410 },
-    { nombre: "SCOOTER", cantidad: 172 },
+    { modo: "BUS", cantidad: 702 },
+    { modo: "METRO", cantidad: 410 },
+    { modo: "SCOOTER", cantidad: 172 },
   ],
 };
 
@@ -253,8 +253,8 @@ export const mockStatsCongestion: StatsCongestion = {
 export const mockStatsAuditoria: StatsAuditoria = {
   total: 54,
   porCadena: [
-    { nombre: "REENRUTAMIENTO", cantidad: 42 },
-    { nombre: "TARIFA", cantidad: 12 },
+    { cadena: "REENRUTAMIENTO", cantidad: 42 },
+    { cadena: "TARIFA", cantidad: 12 },
   ],
   porTipo: [
     { nombre: "REENRUTAMIENTO", cantidad: 42 },
