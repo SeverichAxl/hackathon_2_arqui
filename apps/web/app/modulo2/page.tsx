@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Bus,
+  CheckCircle2,
   Clock,
   MapPin,
   Radio,
@@ -37,33 +38,50 @@ import { KpiCard } from "@/components/shared/kpi-card";
 import { PageHeader } from "@/components/shared/page-header";
 import { api } from "@/lib/api";
 
-interface Vehiculo {
+interface PosicionGPS {
+  id: number;
+  vehiculoId: number;
+  lat: number;
+  lng: number;
+  velocidadKmh: number;
+  ocupacionPct?: number | null;
+  retrasoMin: number;
+  paradaCercana?: string | null;
+  ts: string;
+}
+
+interface VehiculoApi {
   id: number;
   codigo: string;
-  tipo: "BUS" | "METRO" | "AMBULANCIA" | "BOMBEROS" | "POLICIA" | string;
+  tipo: string;
   lineaCodigo?: string | null;
   corredor: string;
   conductor: string;
+  capacidad: number;
   ocupacionPct: number;
-  velocidadKmh: number;
-  retrasoMin: number;
   emergencia: boolean;
-  lat: number;
-  lng: number;
-  paradaCercana: string;
   rutaActual?: string | null;
   activo: boolean;
 }
 
-interface Llegada {
+interface VehiculoUI extends VehiculoApi {
+  velocidadKmh: number;
+  retrasoMin: number;
+  lat: number;
+  lng: number;
+  paradaCercana: string;
+}
+
+interface LlegadaApi {
   id: number;
-  vehiculoCodigo: string;
-  lineaCodigo: string;
+  vehiculoId: number;
   paradaCodigo: string;
-  paradaNombre: string;
   horaProgramada: string;
   horaReal: string;
   retrasoMin: number;
+  vehiculo?: { codigo: string; tipo: string; lineaCodigo?: string | null };
+  vehiculoCodigo?: string;
+  lineaCodigo?: string;
 }
 
 interface Semaforo {
@@ -71,29 +89,34 @@ interface Semaforo {
   codigo: string;
   interseccion: string;
   corredor: string;
-  estado: "OPERATIVO" | "PRIORIDAD_ACTIVA" | "FALLA" | "MANUAL" | string;
+  estado: string;
   faseActual: string;
-  ultimoAck: string;
+  ultimoAck?: string | null;
 }
 
-interface ComandoSemaforo {
+interface ComandoSemaforoApi {
   id: number;
-  semaforoCodigo: string;
-  interseccion: string;
-  vehiculoCodigo?: string | null;
-  motivo: "EMERGENCIA" | "BUS_RETRASADO" | "OVERRIDE_OPERADOR" | string;
+  semaforoId?: number;
+  vehiculoId?: number | null;
+  motivo: string;
   prioridad: number;
   tipoMensaje: string;
   faseObjetivo: string;
   duracionSeg: number;
   payloadNtcip: string;
   bytes: number;
-  ackPayload: string;
-  estado: "ACK" | "ENVIADO" | "REEMPLAZADO" | "RECHAZADO" | string;
+  ackPayload?: string | null;
+  estado: string;
   ts: string;
+  semaforo?: { codigo: string; interseccion: string };
+  vehiculo?: { codigo: string; tipo: string } | null;
+  semaforoCodigo?: string;
+  vehiculoCodigo?: string | null;
 }
 
-const MOCK_VEHICULOS: Vehiculo[] = [
+const PARADAS_CONOCIDAS = ["PAR-01", "PAR-02", "PAR-03", "PAR-04"];
+
+const MOCK_VEHICULOS: VehiculoUI[] = [
   {
     id: 1,
     codigo: "BUS-101",
@@ -101,6 +124,7 @@ const MOCK_VEHICULOS: Vehiculo[] = [
     lineaCodigo: "L1-NORTE",
     corredor: "Corredor Norte-Sur",
     conductor: "Carlos Mendoza",
+    capacidad: 80,
     ocupacionPct: 88,
     velocidadKmh: 16.4,
     retrasoMin: 7,
@@ -118,6 +142,7 @@ const MOCK_VEHICULOS: Vehiculo[] = [
     lineaCodigo: "M-ROJA",
     corredor: "Eje Central",
     conductor: "Ana Rojas",
+    capacidad: 120,
     ocupacionPct: 72,
     velocidadKmh: 38.0,
     retrasoMin: 1,
@@ -125,75 +150,8 @@ const MOCK_VEHICULOS: Vehiculo[] = [
     lat: -16.4912,
     lng: -68.1445,
     paradaCercana: "PAR-02",
-    rutaActual: "Línea Roja - Teleférico/Metro",
+    rutaActual: "Línea Roja",
     activo: true,
-  },
-  {
-    id: 3,
-    codigo: "BUS-204",
-    tipo: "BUS",
-    lineaCodigo: "L2-SUR",
-    corredor: "Corredor Costanera",
-    conductor: "Jorge Vargas",
-    ocupacionPct: 64,
-    velocidadKmh: 27.5,
-    retrasoMin: 2,
-    emergencia: false,
-    lat: -16.5241,
-    lng: -68.1092,
-    paradaCercana: "PAR-03",
-    rutaActual: "Av. Costanera - Obrajes",
-    activo: true,
-  },
-  {
-    id: 4,
-    codigo: "AMB-911",
-    tipo: "AMBULANCIA",
-    lineaCodigo: null,
-    corredor: "Corredor Norte-Sur",
-    conductor: "Unidad Médica 04",
-    ocupacionPct: 30,
-    velocidadKmh: 54.0,
-    retrasoMin: 0,
-    emergencia: true,
-    lat: -16.5005,
-    lng: -68.1311,
-    paradaCercana: "PAR-01",
-    rutaActual: "Despacho Hospital de Clínicas",
-    activo: true,
-  },
-];
-
-const MOCK_LLEGADAS: Llegada[] = [
-  {
-    id: 1,
-    vehiculoCodigo: "BUS-101",
-    lineaCodigo: "L1-NORTE",
-    paradaCodigo: "PAR-01",
-    paradaNombre: "Estación Central",
-    horaProgramada: "20:05:00",
-    horaReal: "20:12:00",
-    retrasoMin: 7,
-  },
-  {
-    id: 2,
-    vehiculoCodigo: "METRO-04",
-    lineaCodigo: "M-ROJA",
-    paradaCodigo: "PAR-02",
-    paradaNombre: "El Prado / San Francisco",
-    horaProgramada: "20:10:00",
-    horaReal: "20:11:00",
-    retrasoMin: 1,
-  },
-  {
-    id: 3,
-    vehiculoCodigo: "BUS-204",
-    lineaCodigo: "L2-SUR",
-    paradaCodigo: "PAR-03",
-    paradaNombre: "Plaza Obrajes",
-    horaProgramada: "20:14:00",
-    horaReal: "20:16:00",
-    retrasoMin: 2,
   },
 ];
 
@@ -203,57 +161,25 @@ const MOCK_SEMAFOROS: Semaforo[] = [
     codigo: "NTCIP-INT-01",
     interseccion: "Av. Mariscal Santa Cruz & Colón",
     corredor: "Corredor Norte-Sur",
-    estado: "PRIORIDAD_ACTIVA",
-    faseActual: "VERDE_NS",
-    ultimoAck: new Date().toISOString(),
-  },
-  {
-    id: 2,
-    codigo: "NTCIP-INT-02",
-    interseccion: "El Prado & Aspiazu",
-    corredor: "Eje Central",
-    estado: "OPERATIVO",
-    faseActual: "VERDE_EO",
-    ultimoAck: new Date().toISOString(),
-  },
-  {
-    id: 3,
-    codigo: "NTCIP-INT-03",
-    interseccion: "Av. Costanera & Calle 15 Obrajes",
-    corredor: "Corredor Costanera",
     estado: "OPERATIVO",
     faseActual: "VERDE_NS",
     ultimoAck: new Date().toISOString(),
-  },
-];
-
-const MOCK_COMANDOS: ComandoSemaforo[] = [
-  {
-    id: 1,
-    semaforoCodigo: "NTCIP-INT-01",
-    interseccion: "Av. Mariscal Santa Cruz & Colón",
-    vehiculoCodigo: "BUS-101",
-    motivo: "BUS_RETRASADO",
-    prioridad: 2,
-    tipoMensaje: "EXTENDER_VERDE",
-    faseObjetivo: "VERDE_NS",
-    duracionSeg: 25,
-    payloadNtcip: "NTCIP|INT=01|CMD=EXT_VERDE|FASE=NS|DUR=25|MOT=BUS_RET_7M",
-    bytes: 58,
-    ackPayload: "NTCIP_ACK|INT=01|FASE=VERDE_NS|OK",
-    estado: "ACK",
-    ts: new Date(Date.now() - 120000).toISOString(),
   },
 ];
 
 const utf8Bytes = (text: string) => new TextEncoder().encode(text).length;
 
+const formatHora = (isoOrTime: string) => {
+  if (!isoOrTime.includes("T")) return isoOrTime;
+  return new Date(isoOrTime).toLocaleTimeString("es-BO");
+};
+
 export default function Modulo2Page() {
-  const [vehiculos, setVehiculos] = useState<Vehiculo[]>(MOCK_VEHICULOS);
-  const [llegadas, setLlegadas] = useState<Llegada[]>(MOCK_LLEGADAS);
+  const [vehiculos, setVehiculos] = useState<VehiculoUI[]>(MOCK_VEHICULOS);
+  const [llegadas, setLlegadas] = useState<LlegadaApi[]>([]);
   const [semaforos, setSemaforos] = useState<Semaforo[]>(MOCK_SEMAFOROS);
-  const [comandos, setComandos] = useState<ComandoSemaforo[]>(MOCK_COMANDOS);
-  const [modoMock, setModoMock] = useState(true);
+  const [comandos, setComandos] = useState<ComandoSemaforoApi[]>([]);
+  const [conectadoApi, setConectadoApi] = useState(false);
   const [loading, setLoading] = useState(false);
 
   // Filtros
@@ -263,43 +189,97 @@ export default function Modulo2Page() {
 
   // Diálogo telemetría GPS
   const [gpsOpen, setGpsOpen] = useState(false);
-  const [gpsVehiculo, setGpsVehiculo] = useState<Vehiculo | null>(null);
+  const [gpsVehiculo, setGpsVehiculo] = useState<VehiculoUI | null>(null);
+  const [gpsLat, setGpsLat] = useState("-16.5002");
+  const [gpsLng, setGpsLng] = useState("-68.1342");
   const [gpsVelocidad, setGpsVelocidad] = useState("15");
   const [gpsRetraso, setGpsRetraso] = useState("8");
   const [gpsOcupacion, setGpsOcupacion] = useState("85");
+  const [gpsParada, setGpsParada] = useState("PAR-01");
   const [gpsSemaforo, setGpsSemaforo] = useState("NTCIP-INT-01");
 
   // Diálogo comando NTCIP
   const [ntcipOpen, setNtcipOpen] = useState(false);
   const [ntcipSemaforo, setNtcipSemaforo] = useState<Semaforo | null>(null);
   const [ntcipMotivo, setNtcipMotivo] = useState<"EMERGENCIA" | "BUS_RETRASADO" | "OVERRIDE_OPERADOR">("EMERGENCIA");
-  const [ntcipTipoMsg, setNtcipTipoMsg] = useState("FORZAR_FASE");
-  const [ntcipFase, setNtcipFase] = useState("VERDE_NS");
+  const [ntcipTipoMsg, setNtcipTipoMsg] = useState<"FORZAR_FASE" | "EXTENDER_VERDE" | "RESTAURAR_PLAN">("FORZAR_FASE");
+  const [ntcipFase, setNtcipFase] = useState<"VERDE_NS" | "VERDE_EO" | "ROJO">("VERDE_NS");
   const [ntcipDuracion, setNtcipDuracion] = useState("30");
   const [ntcipExtra, setNtcipExtra] = useState("AMB-911");
+
+  const cargarLlegadas = useCallback(async (parada: string) => {
+    try {
+      const codigos = parada === "TODAS" ? PARADAS_CONOCIDAS : [parada];
+      const resultados = await Promise.all(
+        codigos.map((c) => api.get<LlegadaApi[]>("m2", `/paradas/${c}/llegadas`).catch(() => [])),
+      );
+      const combinadas = resultados
+        .flat()
+        .sort((a, b) => new Date(b.horaReal).getTime() - new Date(a.horaReal).getTime());
+      setLlegadas(combinadas);
+    } catch {
+      // ignora
+    }
+  }, []);
 
   const cargarDatos = useCallback(async () => {
     setLoading(true);
     try {
-      const [v, s, c] = await Promise.all([
-        api.get<Vehiculo[]>("m2", "/vehiculos"),
+      const [vList, sList, cList] = await Promise.all([
+        api.get<VehiculoApi[]>("m2", "/vehiculos?activo=true"),
         api.get<Semaforo[]>("m2", "/semaforos"),
-        api.get<ComandoSemaforo[]>("m2", "/semaforos/comandos"),
+        api.get<ComandoSemaforoApi[]>("m2", "/semaforos/comandos"),
       ]);
-      if (Array.isArray(v)) setVehiculos(v);
-      if (Array.isArray(s)) setSemaforos(s);
-      if (Array.isArray(c)) setComandos(c);
-      setModoMock(false);
+
+      // Enriquecer cada vehículo con su última posición GPS real
+      const vehiculosConGps: VehiculoUI[] = await Promise.all(
+        vList.map(async (v) => {
+          try {
+            const res = await fetch(`/api/m2/vehiculos/${v.id}/ultima-posicion`, { cache: "no-store" });
+            if (res.ok) {
+              const pos = (await res.json()) as PosicionGPS;
+              return {
+                ...v,
+                velocidadKmh: pos.velocidadKmh,
+                retrasoMin: pos.retrasoMin,
+                lat: pos.lat,
+                lng: pos.lng,
+                paradaCercana: pos.paradaCercana ?? "PAR-01",
+              };
+            }
+          } catch {}
+          return {
+            ...v,
+            velocidadKmh: 0,
+            retrasoMin: 0,
+            lat: -16.5,
+            lng: -68.133,
+            paradaCercana: "PAR-01",
+          };
+        }),
+      );
+
+      setVehiculos(vehiculosConGps);
+      setSemaforos(sList);
+      setComandos(cList);
+      setConectadoApi(true);
+      await cargarLlegadas(paradaFiltro);
     } catch {
-      setModoMock(true);
+      setConectadoApi(false);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [cargarLlegadas, paradaFiltro]);
 
   useEffect(() => {
     cargarDatos();
   }, [cargarDatos]);
+
+  useEffect(() => {
+    if (conectadoApi) {
+      cargarLlegadas(paradaFiltro);
+    }
+  }, [paradaFiltro, conectadoApi, cargarLlegadas]);
 
   const vehiculosFiltrados = useMemo(() => {
     return vehiculos.filter((v) => {
@@ -316,128 +296,55 @@ export default function Modulo2Page() {
     });
   }, [vehiculos, tipoFiltro, busqueda]);
 
-  const llegadasFiltradas = useMemo(() => {
-    return paradaFiltro === "TODAS"
-      ? llegadas
-      : llegadas.filter((l) => l.paradaCodigo === paradaFiltro);
-  }, [llegadas, paradaFiltro]);
-
   const payloadPreview = useMemo(() => {
     const cod = ntcipSemaforo?.codigo ?? "NTCIP-INT-01";
-    const prio = ntcipMotivo === "EMERGENCIA" ? 1 : 2;
-    return `NTCIP|INT=${cod}|PRIO=${prio}|CMD=${ntcipTipoMsg}|FASE=${ntcipFase}|DUR=${ntcipDuracion}|REF=${ntcipExtra}`;
+    const prio = ntcipMotivo === "EMERGENCIA" ? 1 : ntcipMotivo === "BUS_RETRASADO" ? 2 : 3;
+    return `NTCIP|INT=${cod}|PRIO=${prio}|CMD=${ntcipTipoMsg}|FASE=${ntcipFase}|DUR=${ntcipDuracion}|${ntcipExtra}`;
   }, [ntcipSemaforo, ntcipMotivo, ntcipTipoMsg, ntcipFase, ntcipDuracion, ntcipExtra]);
 
   const payloadBytes = utf8Bytes(payloadPreview);
   const excede256 = payloadBytes > 256;
 
-  const abrirTelemetria = (v: Vehiculo) => {
+  const abrirTelemetria = (v: VehiculoUI) => {
     setGpsVehiculo(v);
-    setGpsVelocidad(String(v.velocidadKmh));
-    setGpsRetraso(String(v.retrasoMin));
+    setGpsLat(String(v.lat));
+    setGpsLng(String(v.lng));
+    setGpsVelocidad(String(v.velocidadKmh || 15));
+    setGpsRetraso(String(v.retrasoMin || 0));
     setGpsOcupacion(String(v.ocupacionPct));
+    setGpsParada(v.paradaCercana || "PAR-01");
     setGpsOpen(true);
   };
 
   const enviarTelemetria = async () => {
     if (!gpsVehiculo) return;
-    const retraso = Number(gpsRetraso) || 0;
-    const velocidad = Number(gpsVelocidad) || 0;
-    const ocupacion = Math.min(100, Math.max(0, Number(gpsOcupacion) || 0));
+    try {
+      const resp = await api.post<{
+        alertaEmitida?: boolean;
+        comandoSemaforo?: ComandoSemaforoApi | null;
+      }>("m2", "/telemetria/posiciones", {
+        vehiculoId: gpsVehiculo.id,
+        lat: Number(gpsLat) || -16.5,
+        lng: Number(gpsLng) || -68.133,
+        velocidadKmh: Number(gpsVelocidad) || 0,
+        ocupacionPct: Math.min(100, Math.max(0, Number(gpsOcupacion) || 0)),
+        retrasoMin: Math.max(0, Number(gpsRetraso) || 0),
+        paradaCercana: gpsParada,
+        semaforoCodigo: gpsSemaforo,
+      });
 
-    if (!modoMock) {
-      try {
-        await api.post("m2", "/telemetria/posiciones", {
-          vehiculoId: gpsVehiculo.id,
-          lat: gpsVehiculo.lat,
-          lng: gpsVehiculo.lng,
-          velocidadKmh: velocidad,
-          ocupacionPct: ocupacion,
-          retrasoMin: retraso,
-          paradaCercana: gpsVehiculo.paradaCercana,
-          semaforoCodigo: gpsSemaforo,
-        });
-        toast.success(`Telemetría GPS ingerida para ${gpsVehiculo.codigo}`);
-        setGpsOpen(false);
-        cargarDatos();
-        return;
-      } catch {
-        // continúa con simulación local si falla
+      if (resp?.alertaEmitida || resp?.comandoSemaforo) {
+        toast.warning(
+          `Telemetría registrada: prioridad disparada en ${gpsSemaforo} (retraso/emergencia)`,
+        );
+      } else {
+        toast.success(`Posición GPS registrada para ${gpsVehiculo.codigo}`);
       }
+      setGpsOpen(false);
+      await cargarDatos();
+    } catch {
+      // api.post ya muestra el toast de error del backend
     }
-
-    // Simulación local siguiendo reglas del contrato modulo2.md
-    setVehiculos((prev) =>
-      prev.map((v) =>
-        v.id === gpsVehiculo.id
-          ? {
-              ...v,
-              velocidadKmh: velocidad,
-              retrasoMin: retraso,
-              ocupacionPct: ocupacion,
-              lat: Number((v.lat + (Math.random() - 0.5) * 0.002).toFixed(4)),
-              lng: Number((v.lng + (Math.random() - 0.5) * 0.002).toFixed(4)),
-            }
-          : v,
-      ),
-    );
-
-    const ahoraStr = new Date().toTimeString().slice(0, 8);
-    setLlegadas((prev) => [
-      {
-        id: Date.now(),
-        vehiculoCodigo: gpsVehiculo.codigo,
-        lineaCodigo: gpsVehiculo.lineaCodigo ?? "EMERGENCIA",
-        paradaCodigo: gpsVehiculo.paradaCercana,
-        paradaNombre: `Parada ${gpsVehiculo.paradaCercana}`,
-        horaProgramada: ahoraStr,
-        horaReal: ahoraStr,
-        retrasoMin: retraso,
-      },
-      ...prev,
-    ]);
-
-    if (retraso > 5 || gpsVehiculo.emergencia) {
-      const esEmergencia = gpsVehiculo.emergencia;
-      const motivo = esEmergencia ? "EMERGENCIA" : "BUS_RETRASADO";
-      const prio = esEmergencia ? 1 : 2;
-      const trama = `NTCIP|INT=${gpsSemaforo}|PRIO=${prio}|CMD=FORZAR_FASE|FASE=VERDE_NS|DUR=30|VEH=${gpsVehiculo.codigo}`;
-
-      setSemaforos((prev) =>
-        prev.map((s) =>
-          s.codigo === gpsSemaforo
-            ? { ...s, estado: "PRIORIDAD_ACTIVA", faseActual: "VERDE_NS", ultimoAck: new Date().toISOString() }
-            : s,
-        ),
-      );
-      setComandos((prev) => [
-        {
-          id: Date.now(),
-          semaforoCodigo: gpsSemaforo,
-          interseccion: semaforos.find((s) => s.codigo === gpsSemaforo)?.interseccion ?? gpsSemaforo,
-          vehiculoCodigo: gpsVehiculo.codigo,
-          motivo,
-          prioridad: prio,
-          tipoMensaje: "FORZAR_FASE",
-          faseObjetivo: "VERDE_NS",
-          duracionSeg: 30,
-          payloadNtcip: trama,
-          bytes: utf8Bytes(trama),
-          ackPayload: `NTCIP_ACK|INT=${gpsSemaforo}|FASE=VERDE_NS|OK`,
-          estado: "ACK",
-          ts: new Date().toISOString(),
-        },
-        ...prev,
-      ]);
-      toast.warning(
-        esEmergencia
-          ? `Emergencia detectada (${gpsVehiculo.codigo}): Prioridad 1 enviada a ${gpsSemaforo}`
-          : `Retraso > 5 min (${retraso} min): Evento bus.retraso y prioridad enviada a ${gpsSemaforo}`,
-      );
-    } else {
-      toast.success(`Posición GPS actualizada para ${gpsVehiculo.codigo}`);
-    }
-    setGpsOpen(false);
   };
 
   const abrirNtcip = (sem: Semaforo) => {
@@ -452,69 +359,21 @@ export default function Modulo2Page() {
       return;
     }
 
-    const prio = ntcipMotivo === "EMERGENCIA" ? 1 : ntcipMotivo === "BUS_RETRASADO" ? 2 : 3;
-
-    if (!modoMock) {
-      try {
-        await api.post("m2", "/semaforos/prioridad", {
-          semaforoId: ntcipSemaforo.id,
-          motivo: ntcipMotivo,
-          tipoMensaje: ntcipTipoMsg,
-          faseObjetivo: ntcipFase,
-          duracionSeg: Number(ntcipDuracion) || 30,
-          payloadExtra: ntcipExtra,
-        });
-        toast.success(`Comando NTCIP (${payloadBytes} B) confirmado por ${ntcipSemaforo.codigo}`);
-        setNtcipOpen(false);
-        cargarDatos();
-        return;
-      } catch {
-        // fallback local
-      }
+    try {
+      const cmd = await api.post<ComandoSemaforoApi>("m2", "/semaforos/prioridad", {
+        semaforoId: ntcipSemaforo.id,
+        motivo: ntcipMotivo,
+        tipoMensaje: ntcipTipoMsg,
+        faseObjetivo: ntcipFase,
+        duracionSeg: Math.min(180, Math.max(5, Number(ntcipDuracion) || 30)),
+        payloadExtra: ntcipExtra || undefined,
+      });
+      toast.success(`Comando NTCIP (${cmd.bytes} B) confirmado: ${cmd.ackPayload ?? cmd.estado}`);
+      setNtcipOpen(false);
+      await cargarDatos();
+    } catch {
+      // api.post muestra error exacto (ej. 400 si >256B)
     }
-
-    // Arbitraje: si entra EMERGENCIA (prio 1), reemplaza prioridades activas de BUS (prio 2) en ese semáforo
-    setComandos((prev) => {
-      const actualizados = prev.map((cmd) =>
-        cmd.semaforoCodigo === ntcipSemaforo.codigo && cmd.prioridad > prio && cmd.estado === "ACK"
-          ? { ...cmd, estado: "REEMPLAZADO" }
-          : cmd,
-      );
-      return [
-        {
-          id: Date.now(),
-          semaforoCodigo: ntcipSemaforo.codigo,
-          interseccion: ntcipSemaforo.interseccion,
-          vehiculoCodigo: ntcipExtra || null,
-          motivo: ntcipMotivo,
-          prioridad: prio,
-          tipoMensaje: ntcipTipoMsg,
-          faseObjetivo: ntcipFase,
-          duracionSeg: Number(ntcipDuracion) || 30,
-          payloadNtcip: payloadPreview,
-          bytes: payloadBytes,
-          ackPayload: `NTCIP_ACK|INT=${ntcipSemaforo.codigo}|FASE=${ntcipFase}|OK`,
-          estado: "ACK",
-          ts: new Date().toISOString(),
-        },
-        ...actualizados,
-      ];
-    });
-
-    setSemaforos((prev) =>
-      prev.map((s) =>
-        s.id === ntcipSemaforo.id
-          ? {
-              ...s,
-              estado: ntcipTipoMsg === "RESTAURAR_PLAN" ? "OPERATIVO" : "PRIORIDAD_ACTIVA",
-              faseActual: ntcipFase,
-              ultimoAck: new Date().toISOString(),
-            }
-          : s,
-      ),
-    );
-    toast.success(`Trama NTCIP (${payloadBytes}/256 B) aplicada con ACK bidireccional`);
-    setNtcipOpen(false);
   };
 
   const retrasados = vehiculos.filter((v) => v.retrasoMin > 5).length;
@@ -526,7 +385,7 @@ export default function Modulo2Page() {
     <div className="space-y-6">
       <PageHeader
         title="Transporte en Tiempo Real & Semáforos NTCIP"
-        description="Ingesta GPS exacta por parada, detección de retrasos (>5 min) y prioridad bidireccional NTCIP (<=256 B)."
+        description="Conectado a ms-transporte (:3002): telemetría GPS time-series, llegadas exactas y prioridad NTCIP (<=256 B)."
         actions={
           <Button variant="outline" size="sm" onClick={cargarDatos} disabled={loading}>
             <RefreshCw className={`mr-2 size-4 ${loading ? "animate-spin" : ""}`} />
@@ -535,12 +394,20 @@ export default function Modulo2Page() {
         }
       />
 
-      {modoMock && (
-        <Alert className="border-primary/30 bg-accent/60">
-          <Radio className="size-4 text-primary" />
-          <AlertTitle>Modo simulación local activo (ms-modulo2)</AlertTitle>
+      {conectadoApi ? (
+        <Alert className="border-emerald-300 bg-emerald-50/70 text-emerald-900">
+          <CheckCircle2 className="size-4 text-emerald-600" />
+          <AlertTitle>Conectado a ms-modulo2 (API Real)</AlertTitle>
           <AlertDescription>
-            Operando con datos simulados del contrato `modulo2.md`. Todas las reglas (retraso &gt; 5 min, arbitraje EMERGENCIA &gt; BUS y límite NTCIP 256 bytes) están activas.
+            Leyendo vehículos, posiciones GPS, llegadas y semáforos NTCIP directamente desde `/api/m2`.
+          </AlertDescription>
+        </Alert>
+      ) : (
+        <Alert className="border-amber-300 bg-amber-50/70 text-amber-900">
+          <Radio className="size-4 text-amber-600" />
+          <AlertTitle>ms-modulo2 no responde en :3002 (vista previa)</AlertTitle>
+          <AlertDescription>
+            Levanta `services/ms-modulo2` (`npm run db:setup && npm run start:dev`) y presiona Sincronizar para operar en vivo.
           </AlertDescription>
         </Alert>
       )}
@@ -549,14 +416,14 @@ export default function Modulo2Page() {
         <KpiCard label="Flota Monitoreada" value={vehiculos.length} hint="Buses, Metro y Emergencias" icon={Bus} />
         <KpiCard label="Puntualidad Actual" value={`${puntualidadPct}%`} hint="Meta operativa >= 85%" icon={Clock} />
         <KpiCard label="Unidades con Retraso > 5m" value={retrasados} hint="Disparan bus.retraso" icon={AlertTriangle} />
-        <KpiCard label="Comandos NTCIP ACK" value={comandos.length} hint="Tramas <= 256 bytes" icon={TrafficCone} />
+        <KpiCard label="Comandos NTCIP" value={comandos.length} hint="Tramas <= 256 bytes" icon={TrafficCone} />
       </div>
 
       <Tabs defaultValue="flota" className="space-y-4">
         <TabsList>
           <TabsTrigger value="flota">Rastreo GPS & Flota</TabsTrigger>
-          <TabsTrigger value="llegadas">Llegadas Exactas por Parada</TabsTrigger>
-          <TabsTrigger value="semaforos">Semáforos Inteligentes NTCIP</TabsTrigger>
+          <TabsTrigger value="llegadas">Llegadas Exactas por Parada ({llegadas.length})</TabsTrigger>
+          <TabsTrigger value="semaforos">Semáforos Inteligentes NTCIP ({semaforos.length})</TabsTrigger>
         </TabsList>
 
         <TabsContent value="flota" className="space-y-4">
@@ -565,7 +432,7 @@ export default function Modulo2Page() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <CardTitle className="text-base">Telemetría GPS de Flota en Vivo</CardTitle>
-                  <CardDescription>Reporta una posición GPS para probar el disparo automático de retrasos y semáforos.</CardDescription>
+                  <CardDescription>Envía una posición GPS real a `POST /telemetria/posiciones`.</CardDescription>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="relative w-56">
@@ -597,7 +464,7 @@ export default function Modulo2Page() {
                   <TableRow>
                     <TableHead>Vehículo / Línea</TableHead>
                     <TableHead>Corredor & Conductor</TableHead>
-                    <TableHead>Posición GPS</TableHead>
+                    <TableHead>Última Posición GPS</TableHead>
                     <TableHead>Velocidad / Ocup.</TableHead>
                     <TableHead>Estado / Retraso</TableHead>
                     <TableHead className="text-right">Acción</TableHead>
@@ -608,11 +475,7 @@ export default function Modulo2Page() {
                     <TableRow key={v.id}>
                       <TableCell>
                         <div className="flex items-center gap-2">
-                          {v.emergencia ? (
-                            <Siren className="size-4 text-destructive" />
-                          ) : (
-                            <Bus className="size-4 text-primary" />
-                          )}
+                          {v.emergencia ? <Siren className="size-4 text-destructive" /> : <Bus className="size-4 text-primary" />}
                           <div>
                             <p className="font-semibold">{v.codigo}</p>
                             <p className="text-xs text-muted-foreground">
@@ -630,7 +493,7 @@ export default function Modulo2Page() {
                           <MapPin className="size-3.5 text-primary" />
                           {v.lat.toFixed(4)}, {v.lng.toFixed(4)}
                         </div>
-                        <span className="text-[11px] text-muted-foreground">Cerca: {v.paradaCercana}</span>
+                        <span className="text-[11px] text-muted-foreground">Parada: {v.paradaCercana}</span>
                       </TableCell>
                       <TableCell className="text-sm">
                         <span className="font-medium">{v.velocidadKmh} km/h</span>
@@ -667,7 +530,7 @@ export default function Modulo2Page() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <CardTitle className="text-base">Llegadas Exactas Medidas por GPS</CardTitle>
-                  <CardDescription>Contraste entre horario programado por franja y llegada real.</CardDescription>
+                  <CardDescription>Consultado en `GET /paradas/:codigo/llegadas`.</CardDescription>
                 </div>
                 <Select value={paradaFiltro} onValueChange={setParadaFiltro}>
                   <SelectTrigger className="w-52">
@@ -675,9 +538,11 @@ export default function Modulo2Page() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="TODAS">Todas las paradas</SelectItem>
-                    <SelectItem value="PAR-01">PAR-01 Estación Central</SelectItem>
-                    <SelectItem value="PAR-02">PAR-02 El Prado</SelectItem>
-                    <SelectItem value="PAR-03">PAR-03 Obrajes</SelectItem>
+                    {PARADAS_CONOCIDAS.map((p) => (
+                      <SelectItem key={p} value={p}>
+                        {p}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
@@ -694,23 +559,29 @@ export default function Modulo2Page() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {llegadasFiltradas.map((l) => (
+                  {llegadas.map((l) => (
                     <TableRow key={l.id}>
-                      <TableCell className="font-medium">
-                        {l.paradaCodigo} · {l.paradaNombre}
-                      </TableCell>
+                      <TableCell className="font-medium">{l.paradaCodigo}</TableCell>
                       <TableCell>
-                        {l.vehiculoCodigo} <span className="text-xs text-muted-foreground">({l.lineaCodigo})</span>
+                        {l.vehiculo?.codigo ?? l.vehiculoCodigo ?? `#${l.vehiculoId}`}{" "}
+                        <span className="text-xs text-muted-foreground">
+                          ({l.vehiculo?.lineaCodigo ?? l.lineaCodigo ?? "N/A"})
+                        </span>
                       </TableCell>
-                      <TableCell className="font-mono text-xs">{l.horaProgramada}</TableCell>
-                      <TableCell className="font-mono text-xs font-semibold">{l.horaReal}</TableCell>
+                      <TableCell className="font-mono text-xs">{formatHora(l.horaProgramada)}</TableCell>
+                      <TableCell className="font-mono text-xs font-semibold">{formatHora(l.horaReal)}</TableCell>
                       <TableCell>
-                        <Badge variant={l.retrasoMin > 5 ? "destructive" : "secondary"}>
-                          +{l.retrasoMin} min
-                        </Badge>
+                        <Badge variant={l.retrasoMin > 5 ? "destructive" : "secondary"}>+{l.retrasoMin} min</Badge>
                       </TableCell>
                     </TableRow>
                   ))}
+                  {llegadas.length === 0 && (
+                    <TableRow>
+                      <TableCell colSpan={5} className="py-6 text-center text-sm text-muted-foreground">
+                        Sin llegadas registradas para esta parada.
+                      </TableCell>
+                    </TableRow>
+                  )}
                 </TableBody>
               </Table>
             </CardContent>
@@ -727,9 +598,7 @@ export default function Modulo2Page() {
                       <CardTitle className="text-sm font-semibold">{s.codigo}</CardTitle>
                       <CardDescription className="text-xs">{s.interseccion}</CardDescription>
                     </div>
-                    <Badge variant={s.estado === "PRIORIDAD_ACTIVA" ? "default" : "secondary"}>
-                      {s.estado}
-                    </Badge>
+                    <Badge variant={s.estado === "PRIORIDAD_ACTIVA" ? "default" : "secondary"}>{s.estado}</Badge>
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-3 text-sm">
@@ -739,7 +608,7 @@ export default function Modulo2Page() {
                   </div>
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-muted-foreground">Último ACK:</span>
-                    <span>{new Date(s.ultimoAck).toLocaleTimeString("es-BO")}</span>
+                    <span>{s.ultimoAck ? new Date(s.ultimoAck).toLocaleTimeString("es-BO") : "—"}</span>
                   </div>
                   <Button size="sm" className="w-full" onClick={() => abrirNtcip(s)}>
                     <Send className="mr-2 size-3.5" />
@@ -753,7 +622,7 @@ export default function Modulo2Page() {
           <Card>
             <CardHeader className="pb-3">
               <CardTitle className="text-base">Historial Bidireccional NTCIP (Máx. 256 Bytes)</CardTitle>
-              <CardDescription>Arbitraje automático: EMERGENCIA (Prio 1) reemplaza BUS_RETRASADO (Prio 2).</CardDescription>
+              <CardDescription>Arbitraje automático: EMERGENCIA (P1) reemplaza BUS_RETRASADO (P2).</CardDescription>
             </CardHeader>
             <CardContent className="p-0">
               <Table>
@@ -770,7 +639,9 @@ export default function Modulo2Page() {
                 <TableBody>
                   {comandos.map((c) => (
                     <TableRow key={c.id}>
-                      <TableCell className="font-mono text-xs font-semibold">{c.semaforoCodigo}</TableCell>
+                      <TableCell className="font-mono text-xs font-semibold">
+                        {c.semaforo?.codigo ?? c.semaforoCodigo ?? `#${c.semaforoId}`}
+                      </TableCell>
                       <TableCell className="text-xs">
                         <Badge variant={c.prioridad === 1 ? "destructive" : "outline"}>
                           P{c.prioridad} · {c.motivo}
@@ -779,7 +650,7 @@ export default function Modulo2Page() {
                       <TableCell className="max-w-[240px] truncate font-mono text-[11px]">{c.payloadNtcip}</TableCell>
                       <TableCell className="font-mono text-xs font-semibold text-primary">{c.bytes} / 256 B</TableCell>
                       <TableCell className="max-w-[180px] truncate font-mono text-[11px] text-muted-foreground">
-                        {c.ackPayload}
+                        {c.ackPayload ?? "—"}
                       </TableCell>
                       <TableCell>
                         <Badge variant={c.estado === "REEMPLAZADO" ? "secondary" : "default"}>{c.estado}</Badge>
@@ -799,24 +670,49 @@ export default function Modulo2Page() {
           <DialogHeader>
             <DialogTitle>Ingestar Telemetría GPS – {gpsVehiculo?.codigo}</DialogTitle>
             <DialogDescription>
-              Si el retraso supera 5 minutos o es unidad de emergencia, dispara prioridad semafórica automática.
+              Envía a `POST /api/m2/telemetria/posiciones`. Si retraso &gt; 5 min o emergencia, dispara prioridad.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-3 py-2">
             <div className="grid grid-cols-2 gap-3">
               <div className="grid gap-1.5">
+                <Label>Latitud</Label>
+                <Input type="number" step="0.0001" value={gpsLat} onChange={(e) => setGpsLat(e.target.value)} />
+              </div>
+              <div className="grid gap-1.5">
+                <Label>Longitud</Label>
+                <Input type="number" step="0.0001" value={gpsLng} onChange={(e) => setGpsLng(e.target.value)} />
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <div className="grid gap-1.5">
                 <Label>Velocidad (km/h)</Label>
                 <Input type="number" value={gpsVelocidad} onChange={(e) => setGpsVelocidad(e.target.value)} />
               </div>
               <div className="grid gap-1.5">
-                <Label>Retraso (minutos)</Label>
+                <Label>Retraso (min)</Label>
                 <Input type="number" value={gpsRetraso} onChange={(e) => setGpsRetraso(e.target.value)} />
+              </div>
+              <div className="grid gap-1.5">
+                <Label>Ocupación (%)</Label>
+                <Input type="number" value={gpsOcupacion} onChange={(e) => setGpsOcupacion(e.target.value)} />
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="grid gap-1.5">
-                <Label>Ocupación (%)</Label>
-                <Input type="number" value={gpsOcupacion} onChange={(e) => setGpsOcupacion(e.target.value)} />
+                <Label>Parada Cercana</Label>
+                <Select value={gpsParada} onValueChange={setGpsParada}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PARADAS_CONOCIDAS.map((p) => (
+                      <SelectItem key={p} value={p}>
+                        {p}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <div className="grid gap-1.5">
                 <Label>Semáforo próximo</Label>
@@ -850,7 +746,7 @@ export default function Modulo2Page() {
           <DialogHeader>
             <DialogTitle>Comando de Prioridad NTCIP – {ntcipSemaforo?.codigo}</DialogTitle>
             <DialogDescription>
-              Comunicación sobre red 4G privada con límite estricto de 256 bytes.
+              Envía a `POST /api/m2/semaforos/prioridad` (máximo 256 bytes).
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-3 py-2">
@@ -870,7 +766,7 @@ export default function Modulo2Page() {
               </div>
               <div className="grid gap-1.5">
                 <Label>Tipo de Mensaje</Label>
-                <Select value={ntcipTipoMsg} onValueChange={setNtcipTipoMsg}>
+                <Select value={ntcipTipoMsg} onValueChange={(v) => setNtcipTipoMsg(v as typeof ntcipTipoMsg)}>
                   <SelectTrigger>
                     <SelectValue />
                   </SelectTrigger>
@@ -885,28 +781,29 @@ export default function Modulo2Page() {
             <div className="grid grid-cols-2 gap-3">
               <div className="grid gap-1.5">
                 <Label>Fase Objetivo</Label>
-                <Select value={ntcipFase} onValueChange={setNtcipFase}>
+                <Select value={ntcipFase} onValueChange={(v) => setNtcipFase(v as typeof ntcipFase)}>
                   <SelectTrigger>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="VERDE_NS">VERDE_NS</SelectItem>
                     <SelectItem value="VERDE_EO">VERDE_EO</SelectItem>
+                    <SelectItem value="ROJO">ROJO</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               <div className="grid gap-1.5">
-                <Label>Duración (seg)</Label>
-                <Input type="number" value={ntcipDuracion} onChange={(e) => setNtcipDuracion(e.target.value)} />
+                <Label>Duración (5..180 seg)</Label>
+                <Input type="number" min={5} max={180} value={ntcipDuracion} onChange={(e) => setNtcipDuracion(e.target.value)} />
               </div>
             </div>
             <div className="grid gap-1.5">
-              <Label>Referencia / Payload adicional</Label>
+              <Label>Payload adicional</Label>
               <Input value={ntcipExtra} onChange={(e) => setNtcipExtra(e.target.value)} placeholder="Ej. AMB-911" />
             </div>
             <div className="grid gap-1.5">
               <div className="flex items-center justify-between">
-                <Label>Vista previa trama NTCIP</Label>
+                <Label>Tamaño estimado trama NTCIP</Label>
                 <span className={`font-mono text-xs font-semibold ${excede256 ? "text-destructive" : "text-primary"}`}>
                   {payloadBytes} / 256 bytes
                 </span>
@@ -915,7 +812,7 @@ export default function Modulo2Page() {
               {excede256 && (
                 <p className="flex items-center gap-1 text-xs font-medium text-destructive">
                   <ShieldAlert className="size-3.5" />
-                  Supera el límite de 256 bytes de la red 4G privada. Reduce el payload.
+                  Supera el límite de 256 bytes de la red 4G privada.
                 </p>
               )}
             </div>
