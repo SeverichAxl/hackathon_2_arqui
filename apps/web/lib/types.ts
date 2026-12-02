@@ -43,6 +43,10 @@ export interface Arista {
 }
 
 export interface TramoRuta {
+  aristaId?: number;
+  origenId?: number;
+  destinoId?: number;
+  distanciaKm?: number;
   origen: string;
   destino: string;
   modo: ModoTransporte;
@@ -96,7 +100,8 @@ export interface StatsRutas {
   tramosActivos: number;
   rutasPlanificadas: number;
   co2EvitadoTotalG: number;
-  porModo: Conteo[];
+  /** ms-rutas devuelve { modo, cantidad } (viajes finalizados por modo) */
+  porModo: { modo: ModoTransporte; cantidad: number }[];
 }
 
 /* ───────────── m2 · ms-transporte ───────────── */
@@ -200,6 +205,8 @@ export interface Tarifa {
 }
 
 export interface CargoTramo {
+  orden?: number;
+  descuentoPct?: number;
   modo: ModoTransporte;
   tarifaVersion: number;
   brutoBs: number;
@@ -232,8 +239,8 @@ export interface StatsPagos {
   totalViajesPagados: number;
   recaudacionTotalBs: number;
   ahorroCiudadanosBs: number;
-  porMetodoPago: Conteo[];
-  porModo: Conteo[];
+  porMetodoPago: { tipo: TipoMedioPago; cantidad: number; recaudacionBs: number }[];
+  porModo: { modo: ModoTransporte; cantidad: number }[];
 }
 
 /* ───────────── m4 · ms-movilidad ───────────── */
@@ -355,8 +362,8 @@ export interface StatsCongestion {
 /* ───────────── m6 · ms-auditoria ───────────── */
 export interface StatsAuditoria {
   total: number;
-  porCadena: Conteo[];
-  porTipo: Conteo[];
+  porCadena: { cadena: string; cantidad: number }[];
+  porTipo?: Conteo[];
   integro: boolean;
   checkpointsCerrados: number;
 }
