@@ -1,5 +1,4 @@
-// Módulo 3
-// TODO mañana: renombrar el modelo "Registro" a la entidad real del kata.
+// Módulo 3 – ms-pagos (MVP 1 - 60%: Pago Unificado y Tarifas Versionadas)
 generator client {
   provider = "prisma-client-js"
 }
@@ -9,16 +8,61 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-model Registro {
-  id          Int      @id @default(autoincrement())
-  codigo      String   @unique
-  nombre      String
-  descripcion String?
-  categoria   String   @default("General")
-  monto       Decimal  @default(0) @db.Decimal(12, 2)
-  fecha       DateTime @default(now())
-  metadata    Json?
-  activo      Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+model MedioPago {
+  id                Int       @id @default(autoincrement())
+  codigo            String    @unique
+  titular           String
+  tipo              String    // NFC | APP | QR
+  saldoBs           Decimal   @default(0) @db.Decimal(12, 2)
+  entidadFinanciera String    @default("Banco Unión")
+  activo            Boolean   @default(true)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  viajes            Viaje[]
+  recargas          Recarga[]
+
+  @@index([tipo, activo])
+}
+
+model Tarifa {
+  id                Int       @id @default(autoincrement())
+  modo              String    // BUS | METRO | SCOOTER | BICI | CARPOOL
+  montoBaseBs       Decimal   @db.Decimal(10, 2)
+  version           Int       @default(1)
+  vigenteDesde      DateTime  @default(now())
+  vigenteHasta      DateTime?
+  motivo            String?
+  creadoPor         String    @default("admin.tarifas")
+  eventoAuditoriaId String    @unique
+  activo            Boolean   @default(true)
+
+  @@index([modo, activo])
+  @@index([modo, version])
+}
+
+model Viaje {
+  id                 Int       @id @default(autoincrement())
+  medioPagoId        Int
+  medioPago          MedioPago @relation(fields: [medioPagoId], references: [id])
+  modos              String[]
+  montoBrutoBs       Decimal   @db.Decimal(12, 2)
+  descuentoBs        Decimal   @db.Decimal(12, 2)
+  montoCobradoBs     Decimal   @db.Decimal(12, 2)
+  detalleTramos      Json
+  referenciaBancaria String
+  estado             String    @default("CONFIRMADA") // CONFIRMADA | RECHAZADA
+  ts                 DateTime  @default(now())
+
+  @@index([medioPagoId, ts(sort: Desc)])
+}
+
+model Recarga {
+  id                Int       @id @default(autoincrement())
+  medioPagoId       Int
+  medioPago         MedioPago @relation(fields: [medioPagoId], references: [id])
+  montoBs           Decimal   @db.Decimal(12, 2)
+  entidadFinanciera String?
+  ts                DateTime  @default(now())
+
+  @@index([medioPagoId, ts(sort: Desc)])
 }
