@@ -1,5 +1,6 @@
-// Módulo 2
-// TODO mañana: renombrar el modelo "Registro" a la entidad real del kata.
+// Módulo 2 – ms-transporte (MVP 1 Inciso II + MVP 2 Inciso IV)
+// Time-Series: PosicionGPS indexada por (vehiculoId, ts DESC) sobre TimescaleDB (hypertable creada en el seed).
+// Semáforos NTCIP bidireccionales con mensajes <= 256 bytes.
 generator client {
   provider = "prisma-client-js"
 }
@@ -9,16 +10,87 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-model Registro {
-  id          Int      @id @default(autoincrement())
-  codigo      String   @unique
-  nombre      String
-  descripcion String?
-  categoria   String   @default("General")
-  monto       Decimal  @default(0) @db.Decimal(12, 2)
-  fecha       DateTime @default(now())
-  metadata    Json?
-  activo      Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+model Vehiculo {
+  id           Int      @id @default(autoincrement())
+  codigo       String   @unique
+  tipo         String
+  lineaCodigo  String?
+  corredor     String
+  conductor    String
+  capacidad    Int      @default(80)
+  ocupacionPct Int      @default(0)
+  emergencia   Boolean  @default(false)
+  rutaActual   String?
+  activo       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  posiciones PosicionGPS[]
+  llegadas   Llegada[]
+  comandos   ComandoSemaforo[]
+}
+
+/// PK compuesta (id, ts) porque TimescaleDB exige que la columna de tiempo forme parte de la PK.
+model PosicionGPS {
+  id            Int      @default(autoincrement())
+  vehiculoId    Int
+  lat           Float
+  lng           Float
+  velocidadKmh  Float
+  ocupacionPct  Int?
+  retrasoMin    Float    @default(0)
+  paradaCercana String?
+  ts            DateTime @default(now())
+
+  vehiculo Vehiculo @relation(fields: [vehiculoId], references: [id])
+
+  @@id([id, ts])
+  @@index([vehiculoId, ts(sort: Desc)])
+}
+
+model Llegada {
+  id             Int      @id @default(autoincrement())
+  vehiculoId     Int
+  paradaCodigo   String
+  horaProgramada DateTime
+  horaReal       DateTime
+  retrasoMin     Float    @default(0)
+
+  vehiculo Vehiculo @relation(fields: [vehiculoId], references: [id])
+
+  @@index([paradaCodigo, horaReal(sort: Desc)])
+}
+
+model Semaforo {
+  id           Int       @id @default(autoincrement())
+  codigo       String    @unique
+  interseccion String
+  corredor     String
+  estado       String    @default("OPERATIVO")
+  faseActual   String    @default("VERDE_NS")
+  ultimoAck    DateTime?
+  activo       Boolean   @default(true)
+
+  comandos ComandoSemaforo[]
+}
+
+model ComandoSemaforo {
+  id           Int      @id @default(autoincrement())
+  semaforoId   Int
+  vehiculoId   Int?
+  motivo       String
+  prioridad    Int
+  tipoMensaje  String
+  faseObjetivo String
+  duracionSeg  Int
+  payloadNtcip String
+  bytes        Int
+  ackPayload   String?
+  estado       String
+  ts           DateTime @default(now())
+
+  semaforo Semaforo  @relation(fields: [semaforoId], references: [id])
+  vehiculo Vehiculo? @relation(fields: [vehiculoId], references: [id])
+
+  @@index([semaforoId, ts(sort: Desc)])
 }
