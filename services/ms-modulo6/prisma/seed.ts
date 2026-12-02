@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import * as crypto from 'crypto';
+import { jsonCanonico } from '../src/eventos-auditoria/json-canonico';
 
 const prisma = new PrismaClient();
 
@@ -22,8 +23,8 @@ function calcularHashEslabon(input: {
     input.tipo,
     input.etapa,
     input.entidadId,
-    JSON.stringify(input.payloadAntes ?? null),
-    JSON.stringify(input.payloadDespues ?? {}),
+    jsonCanonico(input.payloadAntes ?? null),
+    jsonCanonico(input.payloadDespues ?? {}),
     input.tsIso,
     input.hashPrevio,
   ].join('|');
