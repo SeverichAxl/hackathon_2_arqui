@@ -14,7 +14,7 @@ import { api } from "@/lib/api";
 import { mockPlanRuta } from "@/lib/mocks";
 import type { CriterioRuta, Nodo, OpcionRuta, PlanificarRutaRespuesta, PlanRuta } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { ModoChip } from "./modo";
+import { ModoChip } from "@/components/widgets/modo-chip";
 
 const CRITERIOS: { value: CriterioRuta; label: string; icon: typeof Clock }[] = [
   { value: "TIEMPO", label: "Menor tiempo", icon: Clock },

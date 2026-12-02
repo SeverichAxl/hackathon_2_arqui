@@ -10,7 +10,7 @@ import { DataSourceBadge, EstadoBadge } from "@/components/widgets";
 import { mockAristas, mockNodos } from "@/lib/mocks";
 import type { Arista, Nodo, PlanRuta } from "@/lib/types";
 import { useApi } from "@/lib/use-api";
-import { ModoChip } from "./modo";
+import { ModoChip } from "@/components/widgets/modo-chip";
 import { Planificador } from "./planificador";
 import { RedTransporte } from "./red-transporte";
 

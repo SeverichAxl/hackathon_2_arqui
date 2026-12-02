@@ -205,6 +205,8 @@ export interface Tarifa {
 }
 
 export interface CargoTramo {
+  orden?: number;
+  descuentoPct?: number;
   modo: ModoTransporte;
   tarifaVersion: number;
   brutoBs: number;
@@ -237,8 +239,8 @@ export interface StatsPagos {
   totalViajesPagados: number;
   recaudacionTotalBs: number;
   ahorroCiudadanosBs: number;
-  porMetodoPago: Conteo[];
-  porModo: Conteo[];
+  porMetodoPago: { tipo: TipoMedioPago; cantidad: number; recaudacionBs: number }[];
+  porModo: { modo: ModoTransporte; cantidad: number }[];
 }
 
 /* ───────────── m4 · ms-movilidad ───────────── */

@@ -15,7 +15,7 @@ import { EmptyState } from "@/components/shared/empty-state";
 import { EstadoBadge } from "@/components/widgets";
 import { api } from "@/lib/api";
 import type { Arista, ModoTransporte, Nodo, TipoNodo } from "@/lib/types";
-import { MODOS, ModoChip } from "./modo";
+import { MODOS, ModoChip } from "@/components/widgets/modo-chip";
 
 const TIPOS: TipoNodo[] = ["PARADA", "ESTACION", "INTERSECCION", "ZONA_MICROMOVILIDAD"];
 
