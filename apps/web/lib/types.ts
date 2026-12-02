@@ -362,8 +362,8 @@ export interface StatsCongestion {
 /* ───────────── m6 · ms-auditoria ───────────── */
 export interface StatsAuditoria {
   total: number;
-  porCadena: Conteo[];
-  porTipo: Conteo[];
+  porCadena: { cadena: string; cantidad: number }[];
+  porTipo?: Conteo[];
   integro: boolean;
   checkpointsCerrados: number;
 }

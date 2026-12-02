@@ -253,8 +253,8 @@ export const mockStatsCongestion: StatsCongestion = {
 export const mockStatsAuditoria: StatsAuditoria = {
   total: 54,
   porCadena: [
-    { nombre: "REENRUTAMIENTO", cantidad: 42 },
-    { nombre: "TARIFA", cantidad: 12 },
+    { cadena: "REENRUTAMIENTO", cantidad: 42 },
+    { cadena: "TARIFA", cantidad: 12 },
   ],
   porTipo: [
     { nombre: "REENRUTAMIENTO", cantidad: 42 },
